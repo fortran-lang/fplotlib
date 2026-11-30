@@ -106,6 +106,7 @@ ARRAYS = {
     'yerr': 'errors', 'xerr': 'errors', 'yerr_lo': 'errors', 'yerr_hi': 'errors',
     'xerr_lo': 'errors', 'xerr_hi': 'errors',
     'xlim': 'finite', 'ylim': 'finite',
+    'angles': 'finite',
     'col_widths': 'size',
 }
 # Arrays of data, which may hold missing values. An array argument that is

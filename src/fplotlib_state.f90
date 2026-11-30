@@ -468,6 +468,11 @@ module fplotlib_state
         real(dp) :: theta_dir = 1.0_dp
         logical :: thetalim_set = .false.
         real(dp) :: thetamin = 0.0_dp, thetamax = 6.283185307179586_dp
+        ! The angular grid set by hand, as set_thetagrids takes it: where
+        ! the spokes and their degree labels go, in radians. None set means
+        ! a spoke every 45 degrees.
+        integer :: n_thetaticks = 0
+        real(dp) :: thetatick_pos(MAX_TICKS) = 0.0_dp
         logical :: rorigin_set = .false.
         real(dp) :: rorigin_val = 0.0_dp
         logical :: fixed_pos = .false.

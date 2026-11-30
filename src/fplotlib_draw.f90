@@ -3405,12 +3405,13 @@ contains
         real(dp), parameter :: ANG_TOL = 1.0e-9_dp
         real(dp) :: cx, cy, R, rmax, rmin, r0, s0, t(MAX_TICKS)
         real(dp) :: cxs(NC + 1), cys(NC + 1)
-        real(dp) :: ang, rr, lx, ly, tmin, tmax, span, phi, phi1, phi2, ms
+        real(dp) :: ang, rr, lx, ly, tmin, tmax, span, phi, phi1, phi2, ms, dg
+        real(dp) :: tth(MAX_TICKS)
         real(dp), allocatable :: px(:), py(:), mx(:), my(:)
         integer, allocatable :: mi(:)
         character(len=64) :: lbl
         logical :: full, keep
-        integer :: nt, i, j, k, n, m, nm, unit, dec
+        integer :: nt, i, j, k, n, m, nm, nt_th, unit, dec
 
         cx = 0.5_dp*(ax_l + ax_r)
         cy = 0.5_dp*(ax_t + ax_b)
@@ -3460,8 +3461,20 @@ contains
         call linear_ticks(rmin, rmax, tick_space(ax_b - ax_t, a%ytick_size, .false.), t, nt)
         dec = tick_decimals(t, nt)
 
-        ! Grid: a circle at every radial tick and a spoke every 45 degrees,
-        ! both kept to the angles drawn.
+        ! The angular ticks: those set_thetagrids laid out, else a spoke
+        ! every 45 degrees, as matplotlib's PolarAxes starts with.
+        if (a%n_thetaticks > 0) then
+            nt_th = a%n_thetaticks
+            tth(1:nt_th) = a%thetatick_pos(1:nt_th)
+        else
+            nt_th = 8
+            do k = 1, nt_th
+                tth(k) = real(k - 1, dp)*PI/4.0_dp
+            end do
+        end if
+
+        ! Grid: a circle at every radial tick and a spoke at every angular
+        ! tick, both kept to the angles drawn.
         if (a%grid_on) then
             do k = 1, nt
                 rr = R*(t(k) - r0)/(rmax - r0)
@@ -3473,8 +3486,8 @@ contains
                 end if
                 call append_stroke_path(b, cxs, cys, NC + 1, rc_grid_color, 0.8_dp, 1.0_dp)
             end do
-            do k = 0, 7
-                ang = real(k, dp)*PI/4.0_dp
+            do k = 1, nt_th
+                ang = tth(k)
                 if (.not. full .and. modulo(ang - tmin, TWO_PI) > span + ANG_TOL) cycle
                 phi = a%theta_offset + a%theta_dir*ang
                 call append_stroke_path(b, [cx + s0*cos(phi), cx + R*cos(phi)], &
@@ -3561,13 +3574,20 @@ contains
         ! degree line, which is where matplotlib puts them. Both keep to
         ! the angles drawn, and the angle labels name the data angle each
         ! sits at, which the offset and the direction have turned.
-        do k = 0, 7
-            ang = real(k, dp)*PI/4.0_dp
+        do k = 1, nt_th
+            ang = tth(k)
             if (.not. full .and. modulo(ang - tmin, TWO_PI) > span + ANG_TOL) cycle
             phi = a%theta_offset + a%theta_dir*ang
+            ! The label names the data angle the tick sits at, in degrees,
+            ! whole when it is one.
+            dg = ang*180.0_dp/PI
             ! The degree sign is byte 176, which is not UTF-8 and so is
             ! read as the Latin-1 character it is.
-            write (lbl, "(I0,A)") k*45, achar(176)
+            if (abs(dg - nint(dg)) < 1.0e-9_dp) then
+                write (lbl, "(I0,A)") nint(dg), achar(176)
+            else
+                write (lbl, "(F0.1,A)") dg, achar(176)
+            end if
             lx = cx + (R + 4.0_dp + 0.5_dp*a%xtick_size)*cos(phi)
             ly = cy - (R + 4.0_dp + 0.5_dp*a%xtick_size)*sin(phi) + text_mid(a%xtick_size)
             call append_text(b, lx, ly, trim(lbl), "middle", a%xtick_size, rc_text_color)

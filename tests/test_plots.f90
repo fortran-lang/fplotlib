@@ -125,6 +125,7 @@ contains
         call ax3%set_thetalimits(0.0_dp, 3.141592653589793_dp)
         call ax3%set_rlim(0.0_dp, 2.0_dp)
         call ax3%set_rorigin(-0.5_dp)
+        call ax3%set_thetagrids([(30.0_dp*real(i, dp), i=0, 11)])
         call fig3%save("tests/out/oop_polar_setters.svg")
         call fig3%close()
 
@@ -1778,6 +1779,7 @@ program test_plots
     call a1%set_theta_offset(pi/2.0_dp)
     call a1%set_thetalimits(pi/4.0_dp, 5.0_dp*pi/4.0_dp)
     call a1%set_rlim(0.0_dp, 2.5_dp)
+    call a1%set_thetagrids([(15.0_dp*real(i, dp), i=0, 23)])
     call title("polar together")
     call save_all("polar_setters")
 

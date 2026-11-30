@@ -60,6 +60,7 @@ module fplotlib
     public :: polar, set_polar
     public :: set_rlim, set_rorigin
     public :: set_theta_offset, set_theta_direction, set_thetalimits
+    public :: set_thetagrids
     public :: quiver, quiverkey
     public :: axhspan, axvspan, hlines, vlines, bar_label
     public :: step, stem, pie, boxplot, violinplot
@@ -130,6 +131,7 @@ module fplotlib
         procedure :: set_theta_offset => ax_set_theta_offset
         procedure :: set_theta_direction => ax_set_theta_direction
         procedure :: set_thetalimits => ax_set_thetalimits
+        procedure :: set_thetagrids => ax_set_thetagrids
         procedure :: add_rectangle => ax_add_rectangle
         procedure :: add_circle => ax_add_circle
         procedure :: add_ellipse => ax_add_ellipse
@@ -1707,6 +1709,17 @@ contains
         call ax_sca(self)
         call set_thetalimits(tmin, tmax)
     end subroutine ax_set_thetalimits
+
+    subroutine ax_set_thetagrids(self, angles)
+        class(axes), intent(in) :: self
+        real(dp), intent(in) :: angles(:)
+
+        ! Arguments checked as tools/gen_arg_checks.py tables them.
+        call check_finite_args("set_thetagrids", "angles", angles)
+
+        call ax_sca(self)
+        call set_thetagrids(angles)
+    end subroutine ax_set_thetagrids
 
     subroutine ax_add_rectangle(self, xy, width, height, angle, facecolor, &
                                 edgecolor, lw, alpha, fill, hatch)
@@ -5956,6 +5969,23 @@ contains
         ax(cur_i)%thetamin = tmin
         ax(cur_i)%thetamax = tmax
     end subroutine set_thetalimits
+
+    ! Lay the angular grid out by hand, as matplotlib's set_thetagrids takes
+    ! it: the angles, in degrees, where the spokes and their degree labels
+    ! go. The angular limits keep to cutting them away. More angles than an
+    ! axes can carry are dropped from the end.
+    subroutine set_thetagrids(angles)
+        real(dp), intent(in) :: angles(:)
+        integer :: n
+
+        ! Arguments checked as tools/gen_arg_checks.py tables them.
+        call check_finite_args("set_thetagrids", "angles", angles)
+
+        call ensure_fig()
+        n = min(size(angles), MAX_TICKS)
+        ax(cur_i)%n_thetaticks = n
+        ax(cur_i)%thetatick_pos(1:n) = angles(1:n)*PI/180.0_dp
+    end subroutine set_thetagrids
 
     ! ----------------------------------------------------------------------
     ! Patches: plain shapes in data coordinates. Each one is kept as the

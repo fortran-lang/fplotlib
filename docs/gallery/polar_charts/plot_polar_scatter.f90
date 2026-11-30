@@ -9,7 +9,8 @@
 
 program plot_polar_scatter
     use fplotlib, only: clf, dp, figure, savefig, scatter, set_polar, &
-                        set_rorigin, set_theta_offset, set_thetalimits
+                        set_rorigin, set_theta_offset, set_thetagrids, &
+                        set_thetalimits
     implicit none
 
     integer, parameter :: n = 150
@@ -70,22 +71,27 @@ program plot_polar_scatter
 ! The main difference with the previous plots is the configuration of the
 ! theta start and end limits, producing a sector instead of a full circle.
 ! Matplotlib asks for ``set_thetamin(45)`` and ``set_thetamax(135)`` in
-! degrees; fplotlib's set_thetalimits takes radians.
+! degrees; fplotlib's set_thetalimits takes radians. The angular grid goes
+! in steps of 15 degrees rather than the default 45, by set_thetagrids,
+! which matplotlib's set_thetagrids takes in degrees too.
 
     call clf()
     call set_polar()
     call scatter(theta, r, cvals=theta, sizes=area, cmap="hsv", alpha=0.75_dp)
     call set_thetalimits(pi/4.0_dp, 3.0_dp*pi/4.0_dp)
+    call set_thetagrids([(15.0_dp*real(i, dp), i=0, 23)])
 
     call savefig("polar_scatter_sector.svg")
 
     print *, "wrote polar_scatter.svg, polar_scatter_offset.svg", &
              " and polar_scatter_sector.svg"
 
+! %%
+! A small deterministic generator
+! -----------------------------------------------
+! the fractional part of a largesine, the way the test suite draws its stand-in random numbers.
 contains
 
-    ! A small deterministic generator, the fractional part of a large
-    ! sine, the way the test suite draws its stand-in random numbers.
     function rnd(s) result(u)
         real(dp), intent(inout) :: s
         real(dp) :: u
