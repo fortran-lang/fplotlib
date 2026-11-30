@@ -60,6 +60,8 @@ BY_NAME = {
     'right': 'finite', 'bottom': 'finite', 'top': 'finite', 'wspace': 'finite',
     'hspace': 'finite', 'pad_inches': 'pad', 'pctdistance': 'finite',
     'labeldistance': 'finite', 'padding': 'finite', 'u': 'finite',
+    'r0': 'finite', 'rmin': 'finite', 'rmax': 'finite', 'tmin': 'finite',
+    'tmax': 'finite',
     'm': 'margin',
     # where things go: missing data
     'x': 'data', 'y': 'data', 'xtext': 'data', 'ytext': 'data', 'dx': 'data',
@@ -119,6 +121,7 @@ INTS = {
     'rowspan': 'count', 'mincnt': 'nonneg', 'decimals': 'digits',
     'scilimits': 'any', 'ij': 'any', 'm': 'own', 'n': 'own', 'i': 'own',
     'num': 'own', 'loc': 'own', 'shape': 'own',
+    'direction': 'own',
 }
 # spy's m and n only set the axis limits; they allocate nothing.
 INTS_BY_PROC = {('spy', 'm'): 'any', ('spy', 'n'): 'any', ('hist2d', 'bins'): 'grid',

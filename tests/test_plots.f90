@@ -117,6 +117,17 @@ contains
         call fig3%save("tests/out/oop_polar.svg")
         call fig3%close()
 
+        fig3 = figure_t()
+        ax3 = fig3%add_subplot(projection="polar", title="Polar setters")
+        call ax3%plot(x, 1.0_dp + 0.5_dp*y1)
+        call ax3%set_theta_offset(0.7853981633974483_dp)
+        call ax3%set_theta_direction(-1)
+        call ax3%set_thetalimits(0.0_dp, 3.141592653589793_dp)
+        call ax3%set_rlim(0.0_dp, 2.0_dp)
+        call ax3%set_rorigin(-0.5_dp)
+        call fig3%save("tests/out/oop_polar_setters.svg")
+        call fig3%close()
+
         call oop_capture_check()
     end subroutine oop_figure_check
 
@@ -1734,6 +1745,41 @@ program test_plots
     call save_animation("tests/out/anim_sine.png", fps=10.0_dp)
     call fp_check_apng("anim_sine_apng", "tests/out/anim_sine.png")
     print *, "wrote tests/out/anim_sine.png"
+
+! 76) the polar setters: the angular origin turned, theta run clockwise,
+!     the angles cut to a sector, and the radius given an origin and limits
+    do i = 1, n
+        td(i) = 2.0_dp*pi*(real(i - 1, dp)/real(n - 1, dp))
+        yd(i) = 1.0_dp + cos(td(i))
+    end do
+    call polar(td(1:n), yd(1:n))
+    call set_theta_offset(pi/4.0_dp)
+    call set_theta_direction(-1)
+    call title("polar off+dir")
+    call save_all("polar_offdir")
+
+    call clf()
+    call polar(td(1:n), yd(1:n))
+    call set_thetalimits(0.0_dp, pi/2.0_dp)
+    call title("polar sector")
+    call save_all("polar_sector")
+
+    call clf()
+    call polar(td(1:n), yd(1:n))
+    call set_rlim(0.5_dp, 2.0_dp)
+    call set_rorigin(-0.25_dp)
+    call title("polar rlim+rorigin")
+    call save_all("polar_rlim")
+
+    call clf()
+    call subplots(a1)
+    call a1%set_polar()
+    call a1%plot(td(1:n), yd(1:n))
+    call a1%set_theta_offset(pi/2.0_dp)
+    call a1%set_thetalimits(pi/4.0_dp, 5.0_dp*pi/4.0_dp)
+    call a1%set_rlim(0.0_dp, 2.5_dp)
+    call title("polar together")
+    call save_all("polar_setters")
 
     ! A document: Markdown set by TeX's rules over three pages, written in
     ! every format.
