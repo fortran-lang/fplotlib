@@ -3405,8 +3405,9 @@ contains
         real(dp), parameter :: ANG_TOL = 1.0e-9_dp
         real(dp) :: cx, cy, R, rmax, rmin, r0, s0, t(MAX_TICKS)
         real(dp) :: cxs(NC + 1), cys(NC + 1)
-        real(dp) :: ang, rr, lx, ly, tmin, tmax, span, phi, phi1, phi2
+        real(dp) :: ang, rr, lx, ly, tmin, tmax, span, phi, phi1, phi2, ms
         real(dp), allocatable :: px(:), py(:), mx(:), my(:)
+        integer, allocatable :: mi(:)
         character(len=64) :: lbl
         logical :: full, keep
         integer :: nt, i, j, k, n, m, nm, unit, dec
@@ -3489,7 +3490,7 @@ contains
         do i = 1, a%n_series
             n = a%series(i)%n
             if (n < 1) cycle
-            allocate (px(n), py(n), mx(n), my(n))
+            allocate (px(n), py(n), mx(n), my(n), mi(n))
             m = 0
             nm = 0
             do j = 1, n
@@ -3512,15 +3513,31 @@ contains
                 nm = nm + 1
                 mx(nm) = px(m)
                 my(nm) = py(m)
+                ! The place the point came from, which scatter's per-point
+                ! sizes and colours are indexed by.
+                mi(nm) = j
             end do
             if (m >= 2 .and. a%series(i)%linestyle /= LINE_NONE) &
                 call append_stroke_path(b, px, py, m, trim(a%series(i)%color), &
                                         a%series(i)%linewidth, a%series(i)%alpha)
-            if (a%series(i)%marker /= MARKER_NONE .and. nm >= 1) &
-                call append_markers(b, a%series(i)%marker, mx, my, nm, &
-                                    a%series(i)%markersize, trim(a%series(i)%color), &
-                                    a%series(i)%alpha)
-            deallocate (px, py, mx, my)
+            if (a%series(i)%marker /= MARKER_NONE .and. nm >= 1) then
+                if (allocated(a%series(i)%psize) .or. allocated(a%series(i)%pcolor)) then
+                    ! scatter gave every point its own size or color, so the
+                    ! shape cannot be shared between them.
+                    ms = a%series(i)%markersize
+                    do j = 1, nm
+                        if (allocated(a%series(i)%psize)) ms = a%series(i)%psize(mi(j))
+                        call append_marker(b, a%series(i)%marker, mx(j), my(j), ms, &
+                                           point_color(a%series(i), mi(j)), &
+                                           a%series(i)%alpha)
+                    end do
+                else
+                    call append_markers(b, a%series(i)%marker, mx, my, nm, &
+                                        a%series(i)%markersize, trim(a%series(i)%color), &
+                                        a%series(i)%alpha)
+                end if
+            end if
+            deallocate (px, py, mx, my, mi)
         end do
 
         ! The frame: the whole circle, or the rim of the sector and its two
