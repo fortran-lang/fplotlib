@@ -22,7 +22,7 @@ module test_contract
 
     public :: contract_case, contract_check
 
-    integer, parameter :: NCASE = 57
+    integer, parameter :: NCASE = 58
 
     ! A target that draws nothing and cannot transform: it leaves the
     ! frame methods to renderer_t's defaults.
@@ -93,14 +93,15 @@ module test_contract
         "fplotlib: typeset: dpi must be finite and positive", &
         "fplotlib: typeset: ", &
         "fplotlib: set_rlim: rmax must be greater than rmin, got 1.", &
-        "fplotlib: set_theta_direction: direction must be 1 or -1, got 0.", &
-        "fplotlib: set_thetalimits: tmax must be greater than tmin"]
+        "fplotlib: set_theta_direction: direction must be 1 or -1, got 0", &
+        "fplotlib: set_thetalimits: tmax must be greater than tmin", &
+        "fplotlib: set_theta_direction: direction must be 1 or -1, got -2"]
     ! The exit status each case must end with: 1 for a broken
     ! precondition, 2 for a failure at run time with no status to take it.
     integer, parameter :: CODE(NCASE) = [ &
         1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, &
         1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, &
-        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1]
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1]
 
 contains
 
@@ -311,6 +312,8 @@ contains
             call set_theta_direction(0)
         case (57)
             call set_thetalimits(1.0_dp, -1.0_dp)
+        case (58)
+            call set_theta_direction(-2)
         end select
     end subroutine contract_case
 

@@ -5947,7 +5947,7 @@ contains
         call ensure_fig()
         if (direction /= 1 .and. direction /= -1) &
             call contract_error("set_theta_direction: direction must be 1 or -1, got " &
-                                //arg_str(real(direction, dp)))
+                                //int_to_str(direction))
         ax(cur_i)%theta_dir = real(direction, dp)
     end subroutine set_theta_direction
 
