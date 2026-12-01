@@ -22,7 +22,7 @@ module test_contract
 
     public :: contract_case, contract_check
 
-    integer, parameter :: NCASE = 54
+    integer, parameter :: NCASE = 58
 
     ! A target that draws nothing and cannot transform: it leaves the
     ! frame methods to renderer_t's defaults.
@@ -91,13 +91,17 @@ module test_contract
         "fplotlib: add_path: a path must begin with M", &
         "fplotlib: typeset: supported formats are .svg, .pdf, .eps and .png, not .docx", &
         "fplotlib: typeset: dpi must be finite and positive", &
-        "fplotlib: typeset: "]
+        "fplotlib: typeset: ", &
+        "fplotlib: set_rlim: rmax must be greater than rmin, got 1.", &
+        "fplotlib: set_theta_direction: direction must be 1 or -1, got 0", &
+        "fplotlib: set_thetalimits: tmax must be greater than tmin", &
+        "fplotlib: set_theta_direction: direction must be 1 or -1, got -2"]
     ! The exit status each case must end with: 1 for a broken
     ! precondition, 2 for a failure at run time with no status to take it.
     integer, parameter :: CODE(NCASE) = [ &
         1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, &
         1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, &
-        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2]
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1]
 
 contains
 
@@ -301,6 +305,15 @@ contains
             call typeset("Text.", "tests/out/contract.png", dpi=0.0_dp)
         case (54)
             call typeset("Text.", "tests/out/no-such-dir/contract.pdf")
+        ! The polar setters check their sense where they come in.
+        case (55)
+            call set_rlim(1.0_dp, 0.5_dp)
+        case (56)
+            call set_theta_direction(0)
+        case (57)
+            call set_thetalimits(1.0_dp, -1.0_dp)
+        case (58)
+            call set_theta_direction(-2)
         end select
     end subroutine contract_case
 

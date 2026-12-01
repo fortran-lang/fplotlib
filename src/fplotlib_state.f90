@@ -458,6 +458,23 @@ module fplotlib_state
         ! A polar axes: x is the angle in radians and y the radius, and the
         ! box holds a circle rather than a rectangle.
         logical :: polar = .false.
+        ! The polar extras, as matplotlib's PolarAxes takes them. The zero
+        ! of theta sits at theta_offset radians round from the right, theta
+        ! runs anticlockwise (theta_dir = 1) or clockwise (theta_dir = -1),
+        ! the angles drawn may be cut to a sector, and set_rorigin moves the
+        ! radius the middle of the circle stands for. The radial limits are
+        ! the y limits, so they need no fields of their own.
+        real(dp) :: theta_offset = 0.0_dp
+        real(dp) :: theta_dir = 1.0_dp
+        logical :: thetalim_set = .false.
+        real(dp) :: thetamin = 0.0_dp, thetamax = 6.283185307179586_dp
+        ! The angular grid set by hand, as set_thetagrids takes it: where
+        ! the spokes and their degree labels go, in radians. None set means
+        ! a spoke every 45 degrees.
+        integer :: n_thetaticks = 0
+        real(dp) :: thetatick_pos(MAX_TICKS) = 0.0_dp
+        logical :: rorigin_set = .false.
+        real(dp) :: rorigin_val = 0.0_dp
         logical :: fixed_pos = .false.
         integer :: inset_of = 0
         real(dp) :: inset_rect(4) = [0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp]

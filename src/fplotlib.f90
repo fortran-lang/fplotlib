@@ -58,6 +58,9 @@ module fplotlib
     public :: add_rectangle, add_circle, add_ellipse, add_polygon
     public :: add_arrow, add_path
     public :: polar, set_polar
+    public :: set_rlim, set_rorigin
+    public :: set_theta_offset, set_theta_direction, set_thetalimits
+    public :: set_thetagrids
     public :: quiver, quiverkey
     public :: axhspan, axvspan, hlines, vlines, bar_label
     public :: step, stem, pie, boxplot, violinplot
@@ -123,6 +126,12 @@ module fplotlib
         procedure :: quiver => ax_quiver
         procedure :: quiverkey => ax_quiverkey
         procedure :: set_polar => ax_set_polar
+        procedure :: set_rlim => ax_set_rlim
+        procedure :: set_rorigin => ax_set_rorigin
+        procedure :: set_theta_offset => ax_set_theta_offset
+        procedure :: set_theta_direction => ax_set_theta_direction
+        procedure :: set_thetalimits => ax_set_thetalimits
+        procedure :: set_thetagrids => ax_set_thetagrids
         procedure :: add_rectangle => ax_add_rectangle
         procedure :: add_circle => ax_add_circle
         procedure :: add_ellipse => ax_add_ellipse
@@ -1647,6 +1656,70 @@ contains
         call ax_sca(self)
         call set_polar()
     end subroutine ax_set_polar
+
+    subroutine ax_set_rlim(self, rmin, rmax)
+        class(axes), intent(in) :: self
+        real(dp), intent(in) :: rmin, rmax
+
+        ! Arguments checked as tools/gen_arg_checks.py tables them.
+        call check_finite_arg("set_rlim", "rmin", rmin)
+        call check_finite_arg("set_rlim", "rmax", rmax)
+
+        call ax_sca(self)
+        call set_rlim(rmin, rmax)
+    end subroutine ax_set_rlim
+
+    subroutine ax_set_rorigin(self, r0)
+        class(axes), intent(in) :: self
+        real(dp), intent(in) :: r0
+
+        ! Arguments checked as tools/gen_arg_checks.py tables them.
+        call check_finite_arg("set_rorigin", "r0", r0)
+
+        call ax_sca(self)
+        call set_rorigin(r0)
+    end subroutine ax_set_rorigin
+
+    subroutine ax_set_theta_offset(self, offset)
+        class(axes), intent(in) :: self
+        real(dp), intent(in) :: offset
+
+        ! Arguments checked as tools/gen_arg_checks.py tables them.
+        call check_finite_arg("set_theta_offset", "offset", offset)
+
+        call ax_sca(self)
+        call set_theta_offset(offset)
+    end subroutine ax_set_theta_offset
+
+    subroutine ax_set_theta_direction(self, direction)
+        class(axes), intent(in) :: self
+        integer, intent(in) :: direction
+        call ax_sca(self)
+        call set_theta_direction(direction)
+    end subroutine ax_set_theta_direction
+
+    subroutine ax_set_thetalimits(self, tmin, tmax)
+        class(axes), intent(in) :: self
+        real(dp), intent(in) :: tmin, tmax
+
+        ! Arguments checked as tools/gen_arg_checks.py tables them.
+        call check_finite_arg("set_thetalimits", "tmin", tmin)
+        call check_finite_arg("set_thetalimits", "tmax", tmax)
+
+        call ax_sca(self)
+        call set_thetalimits(tmin, tmax)
+    end subroutine ax_set_thetalimits
+
+    subroutine ax_set_thetagrids(self, angles)
+        class(axes), intent(in) :: self
+        real(dp), intent(in) :: angles(:)
+
+        ! Arguments checked as tools/gen_arg_checks.py tables them.
+        call check_finite_args("set_thetagrids", "angles", angles)
+
+        call ax_sca(self)
+        call set_thetagrids(angles)
+    end subroutine ax_set_thetagrids
 
     subroutine ax_add_rectangle(self, xy, width, height, angle, facecolor, &
                                 edgecolor, lw, alpha, fill, hatch)
@@ -5817,6 +5890,102 @@ contains
         call plot(theta, r, color=color, label=label, lw=lw, &
                   linestyle=linestyle, marker=marker, alpha=alpha)
     end subroutine polar
+
+    ! The polar setters, as matplotlib's PolarAxes takes them. All of them
+    ! act on the current axes, and none but the radial and angular limits
+    ! check more than that their arguments are numbers: the rest of the
+    ! sense they make is checked where the picture is drawn.
+
+    ! Set the radial limits, as set_rlim does: rmin sits at the middle of
+    ! the circle (or at the rorigin, when one is set) and rmax on its rim.
+    subroutine set_rlim(rmin, rmax)
+        real(dp), intent(in) :: rmin, rmax
+
+        ! Arguments checked as tools/gen_arg_checks.py tables them.
+        call check_finite_arg("set_rlim", "rmin", rmin)
+        call check_finite_arg("set_rlim", "rmax", rmax)
+
+        if (.not. rmax > rmin) &
+            call contract_error("set_rlim: rmax must be greater than rmin, got " &
+                                //arg_str(rmin)//" and "//arg_str(rmax))
+        call ensure_fig()
+        call user_limits("set_rlim", rmin, rmax, ax(cur_i)%ymin_user, ax(cur_i)%ymax_user)
+        ax(cur_i)%ylim_set = .true.
+    end subroutine set_rlim
+
+    ! Move the radius the middle of the circle stands for: an r0 below the
+    ! lower radial limit leaves a hole in the middle, as matplotlib's
+    ! set_rorigin does.
+    subroutine set_rorigin(r0)
+        real(dp), intent(in) :: r0
+
+        ! Arguments checked as tools/gen_arg_checks.py tables them.
+        call check_finite_arg("set_rorigin", "r0", r0)
+
+        call ensure_fig()
+        ax(cur_i)%rorigin_set = .true.
+        ax(cur_i)%rorigin_val = r0
+    end subroutine set_rorigin
+
+    ! Put the zero of theta at offset radians round from the right,
+    ! anticlockwise, as matplotlib's set_theta_offset does.
+    subroutine set_theta_offset(offset)
+        real(dp), intent(in) :: offset
+
+        ! Arguments checked as tools/gen_arg_checks.py tables them.
+        call check_finite_arg("set_theta_offset", "offset", offset)
+
+        call ensure_fig()
+        ax(cur_i)%theta_offset = offset
+    end subroutine set_theta_offset
+
+    ! Run theta anticlockwise (1) or clockwise (-1), as matplotlib's
+    ! set_theta_direction does.
+    subroutine set_theta_direction(direction)
+        integer, intent(in) :: direction
+
+        call ensure_fig()
+        if (direction /= 1 .and. direction /= -1) &
+            call contract_error("set_theta_direction: direction must be 1 or -1, got " &
+                                //int_to_str(direction))
+        ax(cur_i)%theta_dir = real(direction, dp)
+    end subroutine set_theta_direction
+
+    ! Cut the angles drawn to tmin..tmax, radians, as matplotlib's
+    ! set_thetalimits does: the grid, the angle labels and the frame keep
+    ! to the sector.
+    subroutine set_thetalimits(tmin, tmax)
+        real(dp), intent(in) :: tmin, tmax
+
+        ! Arguments checked as tools/gen_arg_checks.py tables them.
+        call check_finite_arg("set_thetalimits", "tmin", tmin)
+        call check_finite_arg("set_thetalimits", "tmax", tmax)
+
+        if (.not. tmax > tmin) &
+            call contract_error("set_thetalimits: tmax must be greater than tmin, got " &
+                                //arg_str(tmin)//" and "//arg_str(tmax))
+        call ensure_fig()
+        ax(cur_i)%thetalim_set = .true.
+        ax(cur_i)%thetamin = tmin
+        ax(cur_i)%thetamax = tmax
+    end subroutine set_thetalimits
+
+    ! Lay the angular grid out by hand, as matplotlib's set_thetagrids takes
+    ! it: the angles, in degrees, where the spokes and their degree labels
+    ! go. The angular limits keep to cutting them away. More angles than an
+    ! axes can carry are dropped from the end.
+    subroutine set_thetagrids(angles)
+        real(dp), intent(in) :: angles(:)
+        integer :: n
+
+        ! Arguments checked as tools/gen_arg_checks.py tables them.
+        call check_finite_args("set_thetagrids", "angles", angles)
+
+        call ensure_fig()
+        n = min(size(angles), MAX_TICKS)
+        ax(cur_i)%n_thetaticks = n
+        ax(cur_i)%thetatick_pos(1:n) = angles(1:n)*PI/180.0_dp
+    end subroutine set_thetagrids
 
     ! ----------------------------------------------------------------------
     ! Patches: plain shapes in data coordinates. Each one is kept as the

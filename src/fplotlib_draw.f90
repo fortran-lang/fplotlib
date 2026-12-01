@@ -3391,96 +3391,215 @@ contains
     end function axis_fmt
 
     ! A polar axes. The box holds the largest circle that fits: the angle
-    ! runs anticlockwise from the right and the radius from the middle out,
-    ! so the whole of the drawing is one change of coordinates away from
-    ! everything else here.
+    ! runs round from theta_offset, the way theta_dir points, the radius
+    ! from the rorigin out to rmax, and set_thetalimits may cut the whole
+    ! of it to a sector, so the drawing is one change of coordinates away
+    ! from everything else here.
     subroutine render_polar(b, a, ax_l, ax_r, ax_b, ax_t)
         class(renderer_t), intent(inout) :: b
         type(axes_t), intent(in) :: a
         real(dp), intent(in) :: ax_l, ax_r, ax_b, ax_t
         integer, parameter :: NC = 180
-        real(dp) :: cx, cy, R, rmax, t(MAX_TICKS), cxs(NC + 1), cys(NC + 1)
-        real(dp) :: ang, rr, lx, ly
-        real(dp), allocatable :: px(:), py(:)
+        real(dp), parameter :: TWO_PI = 2.0_dp*PI
+        ! Angles this close to an end of the angular domain are in it.
+        real(dp), parameter :: ANG_TOL = 1.0e-9_dp
+        real(dp) :: cx, cy, R, rmax, rmin, r0, s0, t(MAX_TICKS)
+        real(dp) :: cxs(NC + 1), cys(NC + 1)
+        real(dp) :: ang, rr, lx, ly, tmin, tmax, span, phi, phi1, phi2, ms, dg
+        real(dp) :: tth(MAX_TICKS)
+        real(dp), allocatable :: px(:), py(:), mx(:), my(:)
+        integer, allocatable :: mi(:)
         character(len=64) :: lbl
-        integer :: nt, i, j, k, n, unit, dec
+        logical :: full, keep
+        integer :: nt, i, j, k, n, m, nm, nt_th, unit, dec
 
         cx = 0.5_dp*(ax_l + ax_r)
         cy = 0.5_dp*(ax_t + ax_b)
         R = 0.5_dp*min(ax_r - ax_l, ax_b - ax_t)
 
-        ! The radius starts at the middle and reaches 5% past the data, as
-        ! matplotlib scales it.
+        ! The radial limits: rmin at the middle of the circle and rmax on
+        ! its rim when set_rlim has set them, else the data plus 5%, as
+        ! matplotlib scales it. r0 is the radius the middle stands for,
+        ! which set_rorigin may push below rmin to leave a hole.
+        rmin = 0.0_dp
         rmax = 0.0_dp
         do i = 1, a%n_series
             do j = 1, a%series(i)%n
                 rmax = max(rmax, a%series(i)%y(j))
             end do
         end do
-        if (a%ylim_set) rmax = a%ymax_user
-        if (rmax <= 0.0_dp) rmax = 1.0_dp
-        if (.not. a%ylim_set) rmax = 1.05_dp*rmax
+        if (a%ylim_set) then
+            rmin = a%ymin_user
+            rmax = a%ymax_user
+            if (rmax <= rmin) rmax = rmin + 1.0_dp
+        else
+            if (rmax <= 0.0_dp) rmax = 1.0_dp
+            rmax = 1.05_dp*rmax
+        end if
+        r0 = rmin
+        if (a%rorigin_set) r0 = a%rorigin_val
+        if (.not. rmax > r0) r0 = rmin
+        ! The screen radius of the innermost radius drawn, which is the
+        ! middle of the circle unless a hole was asked for.
+        s0 = min(max(R*(rmin - r0)/(rmax - r0), 0.0_dp), R)
 
-        call linear_ticks(0.0_dp, rmax, tick_space(ax_b - ax_t, a%ytick_size, .false.), t, nt)
+        ! The angles drawn: thetamin to thetamax when set_thetalimits cut
+        ! them to less than the whole round, else the circle.
+        tmin = 0.0_dp
+        tmax = TWO_PI
+        if (a%thetalim_set) then
+            tmin = a%thetamin
+            tmax = a%thetamax
+        end if
+        span = tmax - tmin
+        full = .not. a%thetalim_set .or. span >= TWO_PI
+        ! Where a data angle sits on the screen: theta_offset turns the
+        ! whole round, theta_dir runs it anticlockwise or clockwise.
+        phi1 = a%theta_offset + a%theta_dir*tmin
+        phi2 = a%theta_offset + a%theta_dir*tmax
+
+        call linear_ticks(rmin, rmax, tick_space(ax_b - ax_t, a%ytick_size, .false.), t, nt)
         dec = tick_decimals(t, nt)
 
-        ! Grid: a circle at every radial tick and a spoke every 45 degrees.
+        ! The angular ticks: those set_thetagrids laid out, else a spoke
+        ! every 45 degrees, as matplotlib's PolarAxes starts with.
+        if (a%n_thetaticks > 0) then
+            nt_th = a%n_thetaticks
+            tth(1:nt_th) = a%thetatick_pos(1:nt_th)
+        else
+            nt_th = 8
+            do k = 1, nt_th
+                tth(k) = real(k - 1, dp)*PI/4.0_dp
+            end do
+        end if
+
+        ! Grid: a circle at every radial tick and a spoke at every angular
+        ! tick, both kept to the angles drawn.
         if (a%grid_on) then
             do k = 1, nt
-                if (t(k) <= 0.0_dp .or. t(k) > rmax) cycle
-                call polar_circle(cx, cy, R*t(k)/rmax, cxs, cys)
+                rr = R*(t(k) - r0)/(rmax - r0)
+                if (rr <= 0.0_dp .or. rr > R) cycle
+                if (full) then
+                    call polar_circle(cx, cy, rr, cxs, cys)
+                else
+                    call polar_arc(cx, cy, rr, phi1, phi2, cxs, cys)
+                end if
                 call append_stroke_path(b, cxs, cys, NC + 1, rc_grid_color, 0.8_dp, 1.0_dp)
             end do
-            do k = 0, 7
-                ang = real(k, dp)*PI/4.0_dp
-                call append_stroke_path(b, [cx, cx + R*cos(ang)], &
-                                        [cy, cy - R*sin(ang)], 2, &
+            do k = 1, nt_th
+                ang = tth(k)
+                if (.not. full .and. modulo(ang - tmin, TWO_PI) > span + ANG_TOL) cycle
+                phi = a%theta_offset + a%theta_dir*ang
+                call append_stroke_path(b, [cx + s0*cos(phi), cx + R*cos(phi)], &
+                                        [cy - s0*sin(phi), cy - R*sin(phi)], 2, &
                                         rc_grid_color, 0.8_dp, 1.0_dp)
             end do
         end if
 
-        ! The data, drawn straight through the change of coordinates.
+        ! The data, drawn straight through the change of coordinates. Data
+        ! past the rim is cut to it, data under the origin to it, and data
+        ! outside the angles drawn is left out, which cuts the line where
+        ! it leaves the sector, as matplotlib's patch clips it.
         do i = 1, a%n_series
             n = a%series(i)%n
             if (n < 1) cycle
-            allocate (px(n), py(n))
+            allocate (px(n), py(n), mx(n), my(n), mi(n))
+            m = 0
+            nm = 0
             do j = 1, n
-                rr = R*a%series(i)%y(j)/rmax
-                px(j) = cx + rr*cos(a%series(i)%x(j))
-                py(j) = cy - rr*sin(a%series(i)%x(j))
+                keep = full
+                if (.not. keep) &
+                    keep = modulo(a%series(i)%x(j) - tmin, TWO_PI) <= span + ANG_TOL
+                if (.not. keep) then
+                    if (m >= 2 .and. a%series(i)%linestyle /= LINE_NONE) &
+                        call append_stroke_path(b, px, py, m, trim(a%series(i)%color), &
+                                                a%series(i)%linewidth, a%series(i)%alpha)
+                    m = 0
+                    cycle
+                end if
+                m = m + 1
+                rr = R*(a%series(i)%y(j) - r0)/(rmax - r0)
+                rr = min(max(rr, 0.0_dp), R)
+                phi = a%theta_offset + a%theta_dir*a%series(i)%x(j)
+                px(m) = cx + rr*cos(phi)
+                py(m) = cy - rr*sin(phi)
+                nm = nm + 1
+                mx(nm) = px(m)
+                my(nm) = py(m)
+                ! The place the point came from, which scatter's per-point
+                ! sizes and colours are indexed by.
+                mi(nm) = j
             end do
-            if (a%series(i)%linestyle /= LINE_NONE .and. n >= 2) &
-                call append_stroke_path(b, px, py, n, trim(a%series(i)%color), &
+            if (m >= 2 .and. a%series(i)%linestyle /= LINE_NONE) &
+                call append_stroke_path(b, px, py, m, trim(a%series(i)%color), &
                                         a%series(i)%linewidth, a%series(i)%alpha)
-            if (a%series(i)%marker /= MARKER_NONE) &
-                call append_markers(b, a%series(i)%marker, px, py, n, &
-                                    a%series(i)%markersize, trim(a%series(i)%color), &
-                                    a%series(i)%alpha)
-            deallocate (px, py)
+            if (a%series(i)%marker /= MARKER_NONE .and. nm >= 1) then
+                if (allocated(a%series(i)%psize) .or. allocated(a%series(i)%pcolor)) then
+                    ! scatter gave every point its own size or color, so the
+                    ! shape cannot be shared between them.
+                    ms = a%series(i)%markersize
+                    do j = 1, nm
+                        if (allocated(a%series(i)%psize)) ms = a%series(i)%psize(mi(j))
+                        call append_marker(b, a%series(i)%marker, mx(j), my(j), ms, &
+                                           point_color(a%series(i), mi(j)), &
+                                           a%series(i)%alpha)
+                    end do
+                else
+                    call append_markers(b, a%series(i)%marker, mx, my, nm, &
+                                        a%series(i)%markersize, trim(a%series(i)%color), &
+                                        a%series(i)%alpha)
+                end if
+            end if
+            deallocate (px, py, mx, my, mi)
         end do
 
-        ! The outer circle is the whole of the frame a polar axes has.
-        call polar_circle(cx, cy, R, cxs, cys)
-        call append_stroke_path(b, cxs, cys, NC + 1, rc_spine_color, 0.8_dp, 1.0_dp)
+        ! The frame: the whole circle, or the rim of the sector and its two
+        ! straight edges when the angles were cut.
+        if (full) then
+            call polar_circle(cx, cy, R, cxs, cys)
+            call append_stroke_path(b, cxs, cys, NC + 1, rc_spine_color, 0.8_dp, 1.0_dp)
+        else
+            call polar_arc(cx, cy, R, phi1, phi2, cxs, cys)
+            call append_stroke_path(b, cxs, cys, NC + 1, rc_spine_color, 0.8_dp, 1.0_dp)
+            do k = 1, 2
+                phi = phi1
+                if (k == 2) phi = phi2
+                call append_stroke_path(b, [cx + s0*cos(phi), cx + R*cos(phi)], &
+                                        [cy - s0*sin(phi), cy - R*sin(phi)], 2, &
+                                        rc_spine_color, 0.8_dp, 1.0_dp)
+            end do
+        end if
 
         ! Angles are labelled outside the circle, radii along the 22.5
-        ! degree line, which is where matplotlib puts them.
-        do k = 0, 7
-            ang = real(k, dp)*PI/4.0_dp
+        ! degree line, which is where matplotlib puts them. Both keep to
+        ! the angles drawn, and the angle labels name the data angle each
+        ! sits at, which the offset and the direction have turned.
+        do k = 1, nt_th
+            ang = tth(k)
+            if (.not. full .and. modulo(ang - tmin, TWO_PI) > span + ANG_TOL) cycle
+            phi = a%theta_offset + a%theta_dir*ang
+            ! The label names the data angle the tick sits at, in degrees,
+            ! whole when it is one.
+            dg = ang*180.0_dp/PI
             ! The degree sign is byte 176, which is not UTF-8 and so is
             ! read as the Latin-1 character it is.
-            write (lbl, "(I0,A)") k*45, achar(176)
-            lx = cx + (R + 4.0_dp + 0.5_dp*a%xtick_size)*cos(ang)
-            ly = cy - (R + 4.0_dp + 0.5_dp*a%xtick_size)*sin(ang) + text_mid(a%xtick_size)
+            if (abs(dg - nint(dg)) < 1.0e-9_dp) then
+                write (lbl, "(I0,A)") nint(dg), achar(176)
+            else
+                write (lbl, "(F0.1,A)") dg, achar(176)
+            end if
+            lx = cx + (R + 4.0_dp + 0.5_dp*a%xtick_size)*cos(phi)
+            ly = cy - (R + 4.0_dp + 0.5_dp*a%xtick_size)*sin(phi) + text_mid(a%xtick_size)
             call append_text(b, lx, ly, trim(lbl), "middle", a%xtick_size, rc_text_color)
         end do
         do k = 1, nt
-            if (t(k) <= 0.0_dp .or. t(k) > rmax) cycle
+            rr = R*(t(k) - r0)/(rmax - r0)
+            if (rr <= 0.0_dp .or. rr > R) cycle
             call format_tick_fixed(t(k), dec, lbl, n)
             call fix_minus(lbl, n)
-            rr = R*t(k)/rmax
-            lx = cx + rr*cos(22.5_dp*PI/180.0_dp)
-            ly = cy - rr*sin(22.5_dp*PI/180.0_dp) + text_mid(a%ytick_size)
+            phi = a%theta_offset + a%theta_dir*(22.5_dp*PI/180.0_dp)
+            lx = cx + rr*cos(phi)
+            ly = cy - rr*sin(phi) + text_mid(a%ytick_size)
             call append_text(b, lx, ly, lbl(1:n), "middle", a%ytick_size, rc_text_color)
         end do
 
@@ -4132,6 +4251,23 @@ contains
             py(i) = cy - r*sin(t)
         end do
     end subroutine polar_circle
+
+    ! An arc of the circle of radius r about (cx, cy), from the screen
+    ! angle a0 to a1, which a1 below a0 runs the other way round, as
+    ! polar_circle draws the whole of one.
+    pure subroutine polar_arc(cx, cy, r, a0, a1, px, py)
+        real(dp), intent(in) :: cx, cy, r, a0, a1
+        real(dp), intent(out) :: px(:), py(:)
+        integer :: i, n
+        real(dp) :: t
+
+        n = size(px) - 1
+        do i = 1, n + 1
+            t = a0 + (a1 - a0)*real(i - 1, dp)/real(n, dp)
+            px(i) = cx + r*cos(t)
+            py(i) = cy - r*sin(t)
+        end do
+    end subroutine polar_arc
 
     subroutine render_axes(b, a, idx, W, H, clear)
         class(renderer_t), intent(inout) :: b
