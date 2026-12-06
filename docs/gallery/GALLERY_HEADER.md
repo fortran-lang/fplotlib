@@ -34,6 +34,10 @@ The gallery is organized into the following topic areas:
   Statistical plotting techniques including error bars, confidence intervals,
   and data uncertainty visualization.
 
+* **{doc}`Polar Charts </auto_gallery/polar_charts/index>`** —
+  Plots on polar axes, including scatter and line plots, and the angular and
+  radial limits that shape them.
+
 * **{doc}`3D Plotting </auto_gallery/mplot3d/index>`** —
   Three-dimensional visualization including surface plots, scatter plots, and
   vector fields in 3D.
