@@ -50,6 +50,7 @@ BY_NAME = {
     's': 'size', 'rwidth': 'size', 'fraction': 'size', 'shrink': 'size',
     'radius': 'size', 'arrowsize': 'size', 'density': 'size', 'linelength': 'size',
     'labelsep': 'size',
+    'integration_max_step_scale': 'positive', 'integration_max_error_scale': 'positive',
     'dpi': 'own', 'fps': 'own', 'ratio': 'own',
     'linthresh': 'thresh', 'linscale': 'linscale', 'gamma': 'positive', 'base': 'positive',
     'aspect': 'positive',
@@ -106,7 +107,8 @@ ARRAYS = {
     'yerr': 'errors', 'xerr': 'errors', 'yerr_lo': 'errors', 'yerr_hi': 'errors',
     'xerr_lo': 'errors', 'xerr_hi': 'errors',
     'xlim': 'finite', 'ylim': 'finite',
-    'angles': 'finite',
+    'angles': 'finite', 'density_xy': 'finite', 'color_field': 'own',
+    'lw_field': 'own', 'start_points': 'own',
     'col_widths': 'size',
 }
 # Arrays of data, which may hold missing values. An array argument that is
@@ -122,7 +124,7 @@ INTS = {
     'rowspan': 'count', 'mincnt': 'nonneg', 'decimals': 'digits',
     'scilimits': 'any', 'ij': 'any', 'm': 'own', 'n': 'own', 'i': 'own',
     'num': 'own', 'loc': 'own', 'shape': 'own',
-    'direction': 'own',
+    'direction': 'own', 'num_arrows': 'own',
 }
 # spy's m and n only set the axis limits; they allocate nothing.
 INTS_BY_PROC = {('spy', 'm'): 'any', ('spy', 'n'): 'any', ('hist2d', 'bins'): 'grid',

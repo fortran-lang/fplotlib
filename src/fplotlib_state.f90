@@ -134,6 +134,7 @@ module fplotlib_state
     integer, parameter :: SERIES_TRISURF = 22
     ! BAR3D: boxes standing on (x, y, z), dx by dy wide and z2 - z tall.
     integer, parameter :: SERIES_BAR3D = 23
+    integer, parameter :: SERIES_STREAM = 24
     ! The most points one streamline may have.
     integer, parameter :: MAX_STREAM_PTS = 20000
 
@@ -144,6 +145,8 @@ module fplotlib_state
         integer :: nx = 0, ny = 0
         real(dp), allocatable :: u(:, :), v(:, :), sp(:, :)
         integer :: mnx = 30, mny = 30
+        real(dp) :: max_step_scale = 1.0_dp, max_error_scale = 1.0_dp
+        logical :: broken = .true.
         integer, allocatable :: mask(:, :)
         real(dp) :: g2mx = 1.0_dp, g2my = 1.0_dp
         real(dp) :: m2gx = 1.0_dp, m2gy = 1.0_dp

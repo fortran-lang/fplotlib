@@ -1792,6 +1792,7 @@ contains
         real(dp), parameter :: HEAD_L = 4.0_dp, HEAD_W = 2.0_dp
         real(dp) :: x0, y0, dx, dy, mag, ct, st, px(4), py(4)
         real(dp) :: dist, cs, sn, d, lw
+        character(len=7) :: color
         integer :: j
 
         dist = hypot(HEAD_L, HEAD_W)
@@ -1801,6 +1802,12 @@ contains
         d = dist + 0.5_dp*lw/sn
 
         do j = 1, s%n
+            if (allocated(s%pcolor)) then
+                ! Each arrow follows the colour of the field at its position.
+                color = s%pcolor(j)
+            else
+                color = s%color
+            end if
             x0 = map_x(s%x(j), xmin, xmax, ax_l, ax_w, xsc)
             y0 = map_y(s%y(j), ymin, ymax, ax_b, ax_h, ysc)
             ! The direction is given in data units, so it has to go through
@@ -1823,10 +1830,33 @@ contains
             py(3) = y0 - d*(cs*st - sn*ct)
             px(4) = px(1)
             py(4) = py(1)
-            call append_polygon(b, px, py, 3, trim(s%color), s%alpha)
-            call append_stroke_path(b, px, py, 4, trim(s%color), lw, s%alpha)
+            call append_polygon(b, px, py, 3, trim(color), s%alpha)
+            call append_stroke_path(b, px, py, 4, trim(color), lw, s%alpha)
         end do
     end subroutine append_arrowheads
+
+    subroutine append_stream(b, s, xmin, xmax, ymin, ymax, ax_l, ax_w, ax_b, ax_h, xsc, ysc)
+        class(renderer_t), intent(inout) :: b
+        type(series_t), intent(in) :: s
+        real(dp), intent(in) :: xmin, xmax, ymin, ymax, ax_l, ax_w, ax_b, ax_h
+        type(scale_t), intent(in) :: xsc, ysc
+        integer :: j
+        character(len=7) :: color
+        real(dp) :: lw
+
+        do j = 1, s%n - 1
+            color = s%color
+            if (allocated(s%pcolor)) color = s%pcolor(j)
+            lw = s%linewidth
+            if (allocated(s%psize)) lw = s%psize(j)
+            if (lw <= 0.0_dp) cycle
+            call append_line(b, map_x(s%x(j), xmin, xmax, ax_l, ax_w, xsc), &
+                             map_y(s%y(j), ymin, ymax, ax_b, ax_h, ysc), &
+                             map_x(s%x(j + 1), xmin, xmax, ax_l, ax_w, xsc), &
+                             map_y(s%y(j + 1), ymin, ymax, ax_b, ax_h, ysc), &
+                             trim(color), lw, LINE_SOLID, s%alpha)
+        end do
+    end subroutine append_stream
 
     subroutine append_fill(b, s, xmin, xmax, ymin, ymax, ax_l, ax_w, ax_b, ax_h, xsc, ysc)
         class(renderer_t), intent(inout) :: b
@@ -4751,6 +4781,10 @@ contains
             case (SERIES_ARROWHEAD)
                 call append_arrowheads(b, a%series(i), xmin, xmax, ymin, ymax, &
                                        ax_l, ax_w, ax_b, ax_h, xsc, ysc)
+                cycle
+            case (SERIES_STREAM)
+                call append_stream(b, a%series(i), xmin, xmax, ymin, ymax, &
+                                   ax_l, ax_w, ax_b, ax_h, xsc, ysc)
                 cycle
             case (SERIES_HSPAN, SERIES_VSPAN)
                 call append_span(b, a%series(i), xmin, xmax, ymin, ymax, &
