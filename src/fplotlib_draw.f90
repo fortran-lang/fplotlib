@@ -259,7 +259,7 @@ contains
     subroutine tight_layout(pad)
         real(dp), intent(in), optional :: pad
         real(dp) :: p, W, H, need_l, need_b, need_t, need_r, inner_l, inner_b
-        real(dp) :: inner_t, gp
+        real(dp) :: inner_t, inner_r, gp
         integer :: i
 
         call ensure_fig()
@@ -280,15 +280,19 @@ contains
         inner_l = 0.0_dp
         inner_b = 0.0_dp
         inner_t = 0.0_dp
+        inner_r = 0.0_dp
         do i = 1, n_ax
             ! An axes the caller placed itself is not the grid's business.
             if (ax(i)%fixed_pos .or. ax(i)%inset_of > 0) cycle
             need_l = max(need_l, decor_left(ax(i)))
             need_b = max(need_b, decor_bottom(ax(i), W, H))
             need_t = max(need_t, decor_top(ax(i)))
+            need_r = max(need_r, decor_right(ax(i), W, H))
             ! Only axes away from the left column and the bottom row put
             ! decorations into the gaps between subplots.
             if (ax(i)%g_col > 0) inner_l = max(inner_l, decor_left(ax(i)))
+            if (ax(i)%g_col + ax(i)%g_colspan < grid_n) &
+                inner_r = max(inner_r, decor_right(ax(i), W, H))
             if (ax(i)%g_row + ax(i)%g_rowspan < grid_m) &
                 inner_b = max(inner_b, decor_bottom(ax(i), W, H))
             ! and the row below puts its title into the same gap.
@@ -316,7 +320,7 @@ contains
         ! constrained_layout pads both sides of a gap; tight_layout the one.
         gp = p
         if (fig_constrained) gp = 2.0_dp * p
-        fig_wspace = spacing_for((gp + inner_l) / W, fig_right - fig_left, grid_n)
+        fig_wspace = spacing_for((gp + inner_l + inner_r) / W, fig_right - fig_left, grid_n)
         fig_hspace = spacing_for((gp + inner_b + inner_t) / H, fig_top - fig_bottom, grid_m)
         call layout_grid()
     end subroutine tight_layout

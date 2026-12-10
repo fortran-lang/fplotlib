@@ -6623,18 +6623,24 @@ contains
         real(dp), intent(in), optional :: lw, alpha
         character(len=*), intent(in), optional :: facecolor, edgecolor, hatch
         logical, intent(in), optional :: fill
+        logical :: no_face
         integer :: is
 
         ! Arguments checked as tools/gen_arg_checks.py tables them.
         call check_size_arg("add_polygon", "lw", lw)
         call check_unit_arg("add_polygon", "alpha", alpha)
+        no_face = present(facecolor) .and. lower(trim(facecolor)) == "none"
 
         call ensure_fig()
-        is = new_shape_series(SERIES_PATCH, x, y, facecolor, alpha=alpha)
+        if (no_face) then
+            is = new_shape_series(SERIES_PATCH, x, y, alpha=alpha)
+        else
+            is = new_shape_series(SERIES_PATCH, x, y, facecolor, alpha=alpha)
+        end if
         if (is == 0) return
         ! A patch does not take a turn of the color cycle: matplotlib gives
         ! every one of them the same first color unless told otherwise.
-        if (.not. present(facecolor)) then
+        if (.not. present(facecolor) .or. no_face) then
             ax(cur_i)%series(is)%color = "#1f77b4"
             ax(cur_i)%color_cycle = ax(cur_i)%color_cycle - 1
         end if
@@ -6642,7 +6648,13 @@ contains
         if (present(edgecolor)) ax(cur_i)%series(is)%edgecolor = resolve_color(edgecolor)
         ax(cur_i)%series(is)%edgewidth = 1.0_dp
         if (present(lw)) ax(cur_i)%series(is)%edgewidth = lw
-        if (present(fill)) ax(cur_i)%series(is)%patch_fill = fill
+        if (no_face) then
+            ! matplotlib's facecolor="none": a transparent face, so only
+            ! the edge and any hatch show.
+            ax(cur_i)%series(is)%patch_fill = .false.
+        else if (present(fill)) then
+            ax(cur_i)%series(is)%patch_fill = fill
+        end if
         if (present(hatch)) ax(cur_i)%series(is)%hatch = hatch
         if (present(edgecolor)) ax(cur_i)%series(is)%hcolor = resolve_color(edgecolor)
     end subroutine add_polygon
