@@ -124,7 +124,7 @@ INTS = {
     'rowspan': 'count', 'mincnt': 'nonneg', 'decimals': 'digits',
     'scilimits': 'any', 'ij': 'any', 'm': 'own', 'n': 'own', 'i': 'own',
     'num': 'own', 'loc': 'own', 'shape': 'own',
-    'direction': 'own', 'num_arrows': 'own',
+    'direction': 'own', 'num_arrows': 'own', 'max_stream_points': 'own',
 }
 # spy's m and n only set the axis limits; they allocate nothing.
 INTS_BY_PROC = {('spy', 'm'): 'any', ('spy', 'n'): 'any', ('hist2d', 'bins'): 'grid',

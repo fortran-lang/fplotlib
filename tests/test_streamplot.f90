@@ -33,4 +33,12 @@ program test_streamplot
     if (index(svg, "</svg>") == 0) error stop "streamplot did not render SVG"
     if (index(svg, "#ff") == 0) error stop "streamplot field colormap was not rendered"
     if (index(svg, "stroke-width") == 0) error stop "streamplot segments were not rendered"
+
+    ! A tight point cap still draws, and honours the cap without error.
+    call figure(figsize=[6.0_dp, 4.0_dp])
+    call streamplot(x, y, u, v, max_stream_points=20)
+    svg = render_svg()
+    if (index(svg, "</svg>") == 0) error stop "capped streamplot did not render SVG"
+    if (index(svg, "<path") == 0 .and. index(svg, "<line") == 0) &
+        error stop "capped streamplot drew no lines"
 end program test_streamplot

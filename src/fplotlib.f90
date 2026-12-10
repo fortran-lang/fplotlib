@@ -2209,14 +2209,14 @@ contains
     subroutine ax_streamplot(self, x, y, u, v, density, color, lw, arrowsize, &
                              density_xy, color_field, lw_field, cmap, start_points, &
                              num_arrows, broken_streamlines, integration_max_step_scale, &
-                             integration_max_error_scale)
+                             integration_max_error_scale, max_stream_points)
         class(axes), intent(in) :: self
         real(dp), intent(in) :: x(:), y(:), u(:, :), v(:, :)
         real(dp), intent(in), optional :: density, lw, arrowsize
         real(dp), intent(in), optional :: density_xy(2), color_field(:, :), lw_field(:, :)
         real(dp), intent(in), optional :: start_points(:, :)
         real(dp), intent(in), optional :: integration_max_step_scale, integration_max_error_scale
-        integer, intent(in), optional :: num_arrows
+        integer, intent(in), optional :: num_arrows, max_stream_points
         logical, intent(in), optional :: broken_streamlines
         character(len=*), intent(in), optional :: color
         character(len=*), intent(in), optional :: cmap
@@ -2232,7 +2232,7 @@ contains
         call ax_sca(self)
         call streamplot(x, y, u, v, density, color, lw, arrowsize, density_xy, color_field, &
                         lw_field, cmap, start_points, num_arrows, broken_streamlines, &
-                        integration_max_step_scale, integration_max_error_scale)
+                        integration_max_step_scale, integration_max_error_scale, max_stream_points)
     end subroutine ax_streamplot
 
     subroutine ax_table(self, cell_text, col_labels, row_labels, col_widths, loc, fontsize)
@@ -4584,21 +4584,21 @@ contains
     ! u and v are indexed (row, column), that is (y, x), as everywhere else.
     subroutine streamplot(x, y, u, v, density, color, lw, arrowsize, density_xy, color_field, &
                           lw_field, cmap, start_points, num_arrows, broken_streamlines, &
-                          integration_max_step_scale, integration_max_error_scale)
+                          integration_max_step_scale, integration_max_error_scale, max_stream_points)
         real(dp), intent(in) :: x(:), y(:), u(:, :), v(:, :)
         real(dp), intent(in), optional :: density, lw, arrowsize
         real(dp), intent(in), optional :: density_xy(2), color_field(:, :), lw_field(:, :)
         real(dp), intent(in), optional :: start_points(:, :)
         real(dp), intent(in), optional :: integration_max_step_scale, integration_max_error_scale
-        integer, intent(in), optional :: num_arrows
+        integer, intent(in), optional :: num_arrows, max_stream_points
         logical, intent(in), optional :: broken_streamlines
         character(len=*), intent(in), optional :: color
         character(len=*), intent(in), optional :: cmap
         type(stream_t) :: st
         real(dp), parameter :: MINLENGTH = 0.1_dp
-        real(dp), allocatable :: xs(:), ys(:), tx(:), ty(:), ahx(:), ahy(:), ahu(:), ahv(:)
+        real(dp), allocatable :: xs(:), ys(:), tx(:), ty(:), cum(:), ahx(:), ahy(:), ahu(:), ahv(:)
         real(dp) :: dx, dy, x0, y0, densx, densy, tot, sl, target, ca, lo, hi, val
-        integer :: nx, ny, i, j, np, is, na, k, nseed, sx, sy, sd(5), narrows, cm
+        integer :: nx, ny, i, j, np, is, na, k, nseed, sx, sy, sd(5), narrows, cm, mpts
         character(len=32) :: col
         logical :: broken, use_seeds, map_color, map_lw
 
@@ -4648,18 +4648,13 @@ contains
             if (num_arrows < 0 .or. num_arrows > 1000000) &
                 call contract_error("streamplot: num_arrows must be from 0 to 1000000")
         end if
-        if (present(integration_max_step_scale)) then
-            if (integration_max_step_scale <= 0.0_dp) &
-                call contract_error("streamplot: integration_max_step_scale must be positive")
-        end if
-        if (present(integration_max_error_scale)) then
-            if (integration_max_error_scale <= 0.0_dp) &
-                call contract_error("streamplot: integration_max_error_scale must be positive")
+        if (present(max_stream_points)) then
+            if (max_stream_points < 2 .or. max_stream_points > MAX_STREAM_PTS) &
+                call contract_error("streamplot: max_stream_points must be from 2 to 20000")
         end if
 
         dx = x(2) - x(1)
         dy = y(2) - y(1)
-        if (dx == 0.0_dp .or. dy == 0.0_dp) call contract_error("streamplot: grid coordinates must increase")
         do i = 2, nx
             if (x(i) <= x(i - 1)) call contract_error("streamplot: x coordinates must be strictly increasing")
         end do
@@ -4692,6 +4687,9 @@ contains
         st%mny = int(30.0_dp*densy)
         if (present(integration_max_step_scale)) st%max_step_scale = integration_max_step_scale
         if (present(integration_max_error_scale)) st%max_error_scale = integration_max_error_scale
+        mpts = MAX_STREAM_PTS
+        if (present(max_stream_points)) mpts = max_stream_points
+        st%max_pts = mpts
         if (st%mnx < 1 .or. st%mny < 1) return
         allocate (st%mask(st%mny, st%mnx), st%claim(2, st%mnx*st%mny))
         st%mask = 0
@@ -4703,13 +4701,20 @@ contains
         st%m2gx = 1.0_dp/st%g2mx
         st%m2gy = 1.0_dp/st%g2my
 
-        col = resolve_color(color, ca)
-        if (len_trim(col) == 0 .and. .not. present(color_field)) then
-            col = cycle_color(ax(cur_i)%color_cycle)
-            ax(cur_i)%color_cycle = ax(cur_i)%color_cycle + 1
-        end if
         map_color = present(color_field)
         map_lw = present(lw_field)
+        col = resolve_color(color, ca)
+        if (len_trim(col) == 0) then
+            if (map_color) then
+                ! Every segment takes its colour from pcolor, so the series
+                ! colour is never drawn: keep it fixed rather than let
+                ! new_shape_series cycle the colour cycle for us.
+                col = "black"
+            else
+                col = cycle_color(ax(cur_i)%color_cycle)
+                ax(cur_i)%color_cycle = ax(cur_i)%color_cycle + 1
+            end if
+        end if
         cm = CMAP_VIRIDIS
         if (present(cmap)) cm = cmap_from_str(cmap)
         if (map_color) then
@@ -4725,8 +4730,9 @@ contains
             ax(cur_i)%img_vmax = hi
         end if
 
-        allocate (xs(MAX_STREAM_PTS), ys(MAX_STREAM_PTS))
-        allocate (tx(MAX_STREAM_PTS), ty(MAX_STREAM_PTS))
+        allocate (xs(mpts), ys(mpts))
+        allocate (tx(mpts), ty(mpts))
+        allocate (cum(mpts))
         nseed = st%mnx*st%mny
         narrows = 1
         if (present(num_arrows)) narrows = num_arrows
@@ -4744,9 +4750,6 @@ contains
         sx = 0
         sy = 0
         use_seeds = present(start_points)
-        if (use_seeds) then
-            nseed = size(start_points, 2)
-        end if
         do i = 1, nseed
             if (use_seeds) then
                 if (start_points(1, i) < x(1) .or. start_points(1, i) > x(nx) .or. &
@@ -4798,19 +4801,17 @@ contains
             else if (present(lw)) then
                 ax(cur_i)%series(is)%linewidth = lw
             end if
-            if (.not. map_color) ax(cur_i)%series(is)%color = trim(col)
 
             ! Place evenly spaced arrowheads by distance along the streamline.
             sl = 0.0_dp
             do j = 1, np - 1
                 sl = sl + hypot(tx(j + 1) - tx(j), ty(j + 1) - ty(j))
+                cum(j) = sl
             end do
             do k = 1, narrows
                 target = real(k, dp)*sl/real(narrows + 1, dp)
-                tot = 0.0_dp
                 do j = 1, np - 1
-                    tot = tot + hypot(tx(j + 1) - tx(j), ty(j + 1) - ty(j))
-                    if (tot >= target) exit
+                    if (cum(j) >= target) exit
                 end do
                 na = na + 1
                 ahx(na) = 0.5_dp*(tx(j) + tx(j + 1))
@@ -4990,14 +4991,14 @@ contains
 
     ! A whole streamline through the seed: backwards from it, then forwards,
     ! joined up. The cells claimed along the way are released again if the
-    ! line turns out to be too short to keep.
+    ! line turns out to be too short to keep. The traces live in st, so the
+    ! allocation happens once per call rather than once per seed.
     subroutine stream_line(st, x0, y0, xs, ys, np, tot)
         type(stream_t), intent(inout) :: st
         real(dp), intent(in) :: x0, y0
         real(dp), intent(inout) :: xs(:), ys(:)
         integer, intent(out) :: np
         real(dp), intent(out) :: tot
-        real(dp), allocatable :: bx(:), by(:), fx(:), fy(:)
         real(dp) :: sb, sf
         integer :: nb, nf, j
         logical :: ok
@@ -5010,23 +5011,30 @@ contains
         call stream_claim(st, x0, y0, ok)
         if (.not. ok) return
 
-        allocate (bx(MAX_STREAM_PTS), by(MAX_STREAM_PTS))
-        allocate (fx(MAX_STREAM_PTS), fy(MAX_STREAM_PTS))
-        call stream_rk12(st, x0, y0, -1, bx, by, nb, sb)
+        if (.not. allocated(st%bx)) then
+            allocate (st%bx(st%max_pts), st%by(st%max_pts))
+            allocate (st%fx(st%max_pts), st%fy(st%max_pts))
+        end if
+        call stream_rk12(st, x0, y0, -1, st%bx, st%by, nb, sb)
         st%cx = nint(x0*st%g2mx)
         st%cy = nint(y0*st%g2my)
-        call stream_rk12(st, x0, y0, 1, fx, fy, nf, sf)
+        call stream_rk12(st, x0, y0, 1, st%fx, st%fy, nf, sf)
         tot = sb + sf
 
+        ! The join can hold up to twice a direction's worth of points, so it
+        ! is cut off at what the caller's arrays take; a line this long has
+        ! long since stopped being faithful to the field anyway.
         do j = nb, 1, -1
+            if (np >= size(xs)) exit
             np = np + 1
-            xs(np) = bx(j)
-            ys(np) = by(j)
+            xs(np) = st%bx(j)
+            ys(np) = st%by(j)
         end do
         do j = 2, nf
+            if (np >= size(xs)) exit
             np = np + 1
-            xs(np) = fx(j)
-            ys(np) = fy(j)
+            xs(np) = st%fx(j)
+            ys(np) = st%fy(j)
         end do
         if (tot <= 0.1_dp) then
             do j = 1, st%nclaim
