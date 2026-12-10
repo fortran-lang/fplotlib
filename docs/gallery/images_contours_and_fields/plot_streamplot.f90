@@ -1,153 +1,179 @@
 ! Streamplot
 ! ==========
 !
-! Streamplots display the direction and shape of a two-dimensional vector
-! field. This example demonstrates density controls, colour and linewidth
-! mapped to data, explicit seed points, multiple arrows, masked regions, and
-! integration controls.
+! Streamlines of the field of a magnetic dipole. One field, seen many
+! ways: density controls, colour and linewidth mapped to sampled fields,
+! explicit seed points, multiple arrows, masked regions, and integration
+! controls.
 
 program plot_streamplot
-    use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
-    use fplotlib, only: add_circle, add_rectangle, axis, colorbar, dp, figure, imshow, &
-                        savefig, scatter, set_aspect, subplot, streamplot, tight_layout, &
-                        title, xlim, ylim
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite, ieee_value, ieee_quiet_nan
+    use fplotlib, only: add_circle, colorbar, dp, figure, savefig, scatter, &
+                        set_aspect, subplot, streamplot, tight_layout, title, xlim, ylim
     implicit none
 
-    integer, parameter :: n = 100
-    real(dp), parameter :: w = 3.0_dp
-    real(dp) :: x(n), y(n), u(n, n), v(n, n), speed(n, n), lw_field(n, n)
-    real(dp) :: u_masked(n, n), v_masked(n, n), mask_view(n, n)
-    real(dp) :: seed_points(2, 6), nan_value
+    integer, parameter :: n = 161
+    real(dp), parameter :: w = 2.5_dp, r0 = 0.35_dp
+    real(dp) :: x(n), y(n), u(n, n), v(n, n), s(n, n), cstr(n, n), byf(n, n), lwf(n, n)
+    real(dp) :: seed_points(2, 10), nan_value, theta, r2, r5, lo_c, hi_c
     integer :: i, j
 
+    nan_value = ieee_value(0.0_dp, ieee_quiet_nan)
     do i = 1, n
         x(i) = -w + 2.0_dp*w*real(i - 1, dp)/real(n - 1, dp)
         y(i) = x(i)
     end do
     do j = 1, n
         do i = 1, n
-            u(j, i) = -1.0_dp - x(i)**2 + y(j)
-            v(j, i) = 1.0_dp + x(i) - y(j)**2
-            speed(j, i) = sqrt(u(j, i)**2 + v(j, i)**2)
+            r2 = x(i)**2 + y(j)**2
+            if (r2 < r0*r0) then
+                ! The field is singular at the dipole: mask the core, and
+                ! fill the sampled scalars there with values the rim agrees
+                ! with, since a lookup near the edge reads into the core.
+                u(j, i) = nan_value
+                v(j, i) = nan_value
+                s(j, i) = nan_value
+                byf(j, i) = 0.0_dp
+            else
+                r5 = r2*r2*sqrt(r2)
+                u(j, i) = (2.0_dp*x(i)**2 - y(j)**2)/r5
+                v(j, i) = 3.0_dp*x(i)*y(j)/r5
+                s(j, i) = sqrt(u(j, i)**2 + v(j, i)**2)
+                ! The vertical fraction of the field direction: bounded in
+                ! [-1, 1], so a diverging map covers it evenly.
+                byf(j, i) = v(j, i)/s(j, i)
+            end if
         end do
     end do
-    lw_field = 5.0_dp*speed/maxval(speed)
+    hi_c = maxval(s, mask=ieee_is_finite(s))
+    lo_c = minval(s, mask=ieee_is_finite(s))
+    do j = 1, n
+        do i = 1, n
+            if (ieee_is_finite(s(j, i))) then
+                cstr(j, i) = log10(s(j, i))
+            else
+                cstr(j, i) = log10(hi_c)
+            end if
+            lwf(j, i) = 0.4_dp + 2.6_dp*(cstr(j, i) - log10(lo_c))/(log10(hi_c) - log10(lo_c))
+        end do
+    end do
 
     call figure(figsize=[10.0_dp, 12.0_dp])
 
 ! %%
-! Density can be controlled independently in the x and y directions.
+! The plain field: closed loops through the poles, open lines out the
+! sides, drawn at a density below the default.
     call subplot(4, 2, 1)
-    call streamplot(x, y, u, v, density_xy=[0.5_dp, 1.0_dp])
-    call title("Varying Density")
+    call streamplot(x, y, u, v, density=0.7_dp, color="black")
+    call title("Field Lines")
 
 ! %%
-! A sampled scalar field can colour every segment; colorbar uses the same range.
+! A sampled scalar field can colour every segment. The strength spans
+! three decades from the rim of the core outwards, so the colour carries
+! its logarithm and the colorbar reads the same range.
     call subplot(4, 2, 2)
-    call streamplot(x, y, u, v, color_field=u, lw=2.0_dp, cmap="autumn")
+    call streamplot(x, y, u, v, color_field=cstr, lw=1.5_dp, cmap="inferno")
     call colorbar()
-    call title("Varying Color")
+    call title("Field Strength")
 
 ! %%
-! Linewidth varies with speed while arrows remain evenly distributed.
+! Colour and linewidth can map two different fields at once: the vertical
+! fraction of the field direction sets the colour through a diverging
+! map, the strength sets the width, and two arrows per line keep the
+! direction readable without crowding it.
     call subplot(4, 2, 3)
-    call streamplot(x, y, u, v, density=0.6_dp, color="black", &
-                    lw_field=lw_field, num_arrows=5)
-    call title("Varying Line Width")
+    call streamplot(x, y, u, v, color_field=byf, lw_field=lwf, cmap="coolwarm", &
+                    num_arrows=2, arrowsize=0.8_dp)
+    call colorbar()
+    call title("Strength and Direction")
 
 ! %%
-! Manual seeds are supplied as (x, y) columns, each inside the vector grid.
-    seed_points(1, :) = [-2.0_dp, -1.0_dp, 0.0_dp, 1.0_dp, 2.0_dp, -1.0_dp]
-    seed_points(2, :) = [-2.0_dp, -1.0_dp, 0.0_dp, 1.0_dp, 2.0_dp, 2.0_dp]
+! Manual seeds are supplied as (x, y) columns. A circle of seeds around
+! the dipole picks out one loop per angle.
+    do i = 1, 10
+        theta = 2.0_dp*acos(-1.0_dp)*real(i - 1, dp)/10.0_dp
+        seed_points(1, i) = 0.8_dp*cos(theta)
+        seed_points(2, i) = 0.8_dp*sin(theta)
+    end do
     call subplot(4, 2, 4)
-    call streamplot(x, y, u, v, color_field=u, lw=2.0_dp, cmap="autumn", &
-                    start_points=seed_points)
-    call scatter(seed_points(1, :), seed_points(2, :), c="blue", marker="o")
-    call colorbar()
+    call streamplot(x, y, u, v, color="black", lw=1.2_dp, start_points=seed_points)
+    call scatter(seed_points(1, :), seed_points(2, :), c="tab:blue", marker="o")
     call xlim(-w, w)
     call ylim(-w, w)
-    call title("Controlling Starting Points")
+    call title("Seeding on a Circle")
 
 ! %%
-! Multiple arrows can be placed on each streamline.
+! Several arrows along each line, at a density low enough that the
+! spacing between lines shows.
     call subplot(4, 2, 5)
-    call streamplot(x, y, u, v, num_arrows=3)
+    call streamplot(x, y, u, v, density=0.5_dp, color="steelblue", &
+                    num_arrows=4, arrowsize=0.9_dp)
     call title("Multiple Arrows")
 
 ! %%
-! Leave the corresponding empty cell open, as in the Matplotlib example.
+! Density can be controlled independently in the x and y directions.
     call subplot(4, 2, 6)
-    call axis("off")
+    call streamplot(x, y, u, v, density_xy=[1.5_dp, 0.5_dp], color="black")
+    call title("Uneven Density")
 
 ! %%
-! A masked patch and NaNs both stop streamlines at missing parts of the field.
-    nan_value = ieee_value(0.0_dp, ieee_quiet_nan)
-    u_masked = u
-    v_masked = v
-    u_masked(40:60, 40:60) = nan_value
-    v_masked(40:60, 40:60) = nan_value
-    u_masked(1:20, 1:20) = nan_value
-    v_masked(1:20, 1:20) = nan_value
-    mask_view = 1.0_dp
-    mask_view(40:60, 40:60) = 0.0_dp
+! A NaN in the field stops a line where the field is missing. The core
+! is masked everywhere because the dipole is singular there; a second
+! hole stands in for any region a real survey could not measure.
+    do j = 1, n
+        do i = 1, n
+            r2 = (x(i) - 1.15_dp)**2 + (y(j) - 0.75_dp)**2
+            if (r2 < 0.3_dp**2) then
+                u(j, i) = nan_value
+                v(j, i) = nan_value
+            end if
+        end do
+    end do
     call subplot(4, 2, 7)
-    call imshow(mask_view, cmap="gray", extent=[-w, w, -w, w], origin="lower", aspect="auto")
-    call add_rectangle([-0.61_dp, -0.61_dp], 1.22_dp, 1.22_dp, &
-                       facecolor="lightgray", edgecolor="none", alpha=0.5_dp)
-    call streamplot(x, y, u_masked, v_masked, color="red")
+    call add_circle([0.0_dp, 0.0_dp], r0, facecolor="lightgray", edgecolor="none", alpha=0.6_dp)
+    call add_circle([1.15_dp, 0.75_dp], 0.3_dp, facecolor="none", &
+                    edgecolor="black", lw=1.0_dp)
+    call streamplot(x, y, u, v, color="red", arrowsize=0.9_dp)
     call set_aspect(1.0_dp)
-    call title("Streamplot with Masking")
+    call title("Masking the Singularity")
 
 ! %%
-! Disabling broken lines lets new streamlines continue through occupied cells.
+! Disabling broken lines lets new streamlines continue through occupied
+! cells, which on closed loops weaves them into a dense braid.
     call subplot(4, 2, 8)
-    call streamplot(x, y, u, v, broken_streamlines=.false.)
-    call title("Unbroken Streamlines")
+    call streamplot(x, y, u, v, density=0.6_dp, color="tab:blue", broken_streamlines=.false.)
+    call title("Unbroken Field Lines")
 
     call tight_layout()
     call savefig("streamplot.png")
 
 ! %%
-! The integration step and error scales trade speed for accuracy. A lifting
-! cylinder provides a curved flow in which the differences are visible.
+! The integration step and error scales trade speed for accuracy. Near
+! a pole the loops bend sharply, which is exactly where a coarse step
+! shows: the same seeds at three scales, drawn with no arrows at all.
     block
-        integer, parameter :: nf = 50, ns = 50
-        real(dp) :: xf(nf), yf(nf), vx(nf, nf), vy(nf, nf), seed_points(2, ns)
-        real(dp) :: theta, radius, vr, vt, scales(3)
+        integer, parameter :: ns = 25
+        real(dp) :: seed_points(2, ns), scales(3)
 
-        do i = 1, nf
-            xf(i) = -2.0_dp + 4.0_dp*real(i - 1, dp)/real(nf - 1, dp)
-            yf(i) = -3.0_dp + 6.0_dp*real(i - 1, dp)/real(nf - 1, dp)
-        end do
-        do j = 1, nf
-            do i = 1, nf
-                theta = atan2(yf(j), xf(i))
-                radius = sqrt(xf(i)**2 + yf(j)**2)
-                vr = -cos(theta)/radius**2
-                vt = -sin(theta)/radius**2 - 1.0_dp/radius
-                vx(j, i) = vr*cos(theta) - vt*sin(theta) + 1.0_dp
-                vy(j, i) = vr*sin(theta) + vt*cos(theta)
-            end do
-        end do
         do i = 1, ns
-            seed_points(1, i) = -1.75_dp
-            seed_points(2, i) = -2.0_dp + 4.0_dp*real(i - 1, dp)/real(ns - 1, dp)
+            seed_points(1, i) = 1.9_dp
+            seed_points(2, i) = -1.4_dp + 2.8_dp*real(i - 1, dp)/real(ns - 1, dp)
         end do
 
         scales = [0.05_dp, 1.0_dp, 5.0_dp]
         call figure(figsize=[12.0_dp, 4.5_dp])
         do i = 1, 3
             call subplot(1, 3, i)
-            call streamplot(xf, yf, vx, vy, color="black", lw=0.8_dp, &
+            call streamplot(x, y, u, v, color="black", lw=0.8_dp, &
                             start_points=seed_points, &
                             integration_max_step_scale=scales(i), &
                             integration_max_error_scale=scales(i), &
                             broken_streamlines=.false., num_arrows=0)
-            call add_circle([0.0_dp, 0.0_dp], 1.0_dp, facecolor="white", &
+            call add_circle([0.0_dp, 0.0_dp], r0, facecolor="white", &
                             edgecolor="black", lw=1.5_dp)
             call set_aspect(1.0_dp)
-            call xlim(-2.0_dp, 2.0_dp)
-            call ylim(-1.5_dp, 1.5_dp)
+            call xlim(-0.5_dp, 2.4_dp)
+            call ylim(-1.7_dp, 1.7_dp)
             call title("Integration scale = "//scale_text(scales(i)))
         end do
         call tight_layout()
