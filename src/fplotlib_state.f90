@@ -226,6 +226,7 @@ module fplotlib_state
         integer :: linestyle = LINE_SOLID
         real(dp) :: linewidth = 1.5_dp
         real(dp) :: markersize = 6.0_dp
+        real(dp) :: arrow_size = 1.0_dp
         ! Marker colours, empty meaning "the colour of the line", and a
         ! stride so that only every n-th point carries a marker.
         character(len=7) :: mfc = "", mec = ""

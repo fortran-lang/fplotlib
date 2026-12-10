@@ -47,8 +47,12 @@ fplotlib's own use, and `fplotlib` does not export it.
 fixed line `color` and `lw` or grid-shaped `color_field` and `lw_field`,
 `start_points` shaped `(2, n)`, `num_arrows`, `broken_streamlines`,
 integration step/error scales, and `max_stream_points` as a cap on the
-stored points of one integration direction. A mapped `color_field` uses
-`cmap` and makes the plot available to `colorbar`.
+stored points of one integration direction. The `x` and `y` coordinates must
+be finite, strictly increasing, and evenly spaced within floating-point
+roundoff, capped at 1% of a grid step. Very low positive
+densities use at least two mask cells per axis. A mapped `color_field` uses
+`cmap` and makes the plot available to `colorbar`; `arrowsize` scales the
+arrowheads independently of line width.
 
 Some arguments have upper bounds that matplotlib doesn't have. Past
 them, the arrays, the canvas or the work would not fit, or a value could

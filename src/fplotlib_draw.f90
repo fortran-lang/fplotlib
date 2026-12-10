@@ -1802,10 +1802,12 @@ contains
         dist = hypot(HEAD_L, HEAD_W)
         cs = HEAD_L/dist
         sn = HEAD_W/dist
-        lw = s%linewidth
-        d = dist + 0.5_dp*lw/sn
+        if (s%arrow_size <= 0.0_dp) return
 
         do j = 1, s%n
+            lw = s%linewidth
+            if (allocated(s%psize)) lw = s%psize(j)
+            d = dist*s%arrow_size + 0.5_dp*lw/sn
             if (allocated(s%pcolor)) then
                 ! Each arrow follows the colour of the field at its position.
                 color = s%pcolor(j)

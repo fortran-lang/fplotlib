@@ -22,7 +22,7 @@ module test_contract
 
     public :: contract_case, contract_check
 
-    integer, parameter :: NCASE = 63
+    integer, parameter :: NCASE = 68
 
     ! A target that draws nothing and cannot transform: it leaves the
     ! frame methods to renderer_t's defaults.
@@ -100,14 +100,19 @@ module test_contract
         "fplotlib: streamplot: x coordinates must be strictly increasing", &
         "fplotlib: streamplot: max_stream_points must be from 2 to 20000", &
         "fplotlib: streamplot: max_stream_points must be from 2 to 20000", &
-        "fplotlib: streamplot: start_points must lie within the grid"]
+        "fplotlib: streamplot: start_points must lie within the grid", &
+        "fplotlib: streamplot: x coordinates must be evenly spaced", &
+        "fplotlib: streamplot: y coordinates must be evenly spaced", &
+        "fplotlib: streamplot: x coordinates must be finite", &
+        "fplotlib: streamplot: y coordinates must be finite", &
+        "fplotlib: streamplot: x coordinates must be evenly spaced"]
     ! The exit status each case must end with: 1 for a broken
     ! precondition, 2 for a failure at run time with no status to take it.
     integer, parameter :: CODE(NCASE) = [ &
         1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, &
         1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, &
         1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, &
-        1, 1, 1, 1, 1]
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
 
 contains
 
@@ -340,6 +345,22 @@ contains
         case (63)
             call streamplot([0.0_dp, 1.0_dp], [0.0_dp, 1.0_dp], reshape([1.0_dp, 1.0_dp, 1.0_dp, 1.0_dp], [2, 2]), &
                             reshape([1.0_dp, 1.0_dp, 1.0_dp, 1.0_dp], [2, 2]), start_points=reshape([0.5_dp, 2.0_dp], [2, 1]))
+        case (64)
+            call streamplot([0.0_dp, 0.1_dp, 1.0_dp], [0.0_dp, 1.0_dp], &
+                            spread([1.0_dp, 1.0_dp], 2, 3), spread([0.0_dp, 0.0_dp], 2, 3), &
+                            start_points=reshape([0.9_dp, 0.5_dp], [2, 1]))
+        case (65)
+            call streamplot([0.0_dp, 1.0_dp], [0.0_dp, 0.1_dp, 1.0_dp], &
+                            spread([1.0_dp, 1.0_dp, 1.0_dp], 2, 2), spread([0.0_dp, 0.0_dp, 0.0_dp], 2, 2))
+        case (66)
+            call streamplot([0.0_dp, ieee_value(0.0_dp, ieee_quiet_nan)], [0.0_dp, 1.0_dp], &
+                            spread([1.0_dp, 1.0_dp], 2, 2), spread([0.0_dp, 0.0_dp], 2, 2))
+        case (67)
+            call streamplot([0.0_dp, 1.0_dp], [0.0_dp, ieee_value(0.0_dp, ieee_quiet_nan)], &
+                            spread([1.0_dp, 1.0_dp], 2, 2), spread([0.0_dp, 0.0_dp], 2, 2))
+        case (68)
+            call streamplot([1.0e15_dp, 1.0e15_dp + 1.0_dp, 1.0e15_dp + 2.25_dp, 1.0e15_dp + 3.0_dp], &
+                            [0.0_dp, 1.0_dp], spread([1.0_dp, 1.0_dp], 2, 4), spread([0.0_dp, 0.0_dp], 2, 4))
         end select
     end subroutine contract_case
 

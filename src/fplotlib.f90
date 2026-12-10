@@ -4653,14 +4653,8 @@ contains
                 call contract_error("streamplot: max_stream_points must be from 2 to 20000")
         end if
 
-        dx = x(2) - x(1)
-        dy = y(2) - y(1)
-        do i = 2, nx
-            if (x(i) <= x(i - 1)) call contract_error("streamplot: x coordinates must be strictly increasing")
-        end do
-        do i = 2, ny
-            if (y(i) <= y(i - 1)) call contract_error("streamplot: y coordinates must be strictly increasing")
-        end do
+        call stream_grid_spacing(x, "x", dx)
+        call stream_grid_spacing(y, "y", dy)
         x0 = x(1)
         y0 = y(1)
         densx = 1.0_dp
@@ -4683,14 +4677,13 @@ contains
         st%v = v/dy
         st%sp = sqrt((st%u/real(nx - 1, dp))**2 + (st%v/real(ny - 1, dp))**2)
 
-        st%mnx = int(30.0_dp*densx)
-        st%mny = int(30.0_dp*densy)
+        st%mnx = max(2, int(30.0_dp*densx))
+        st%mny = max(2, int(30.0_dp*densy))
         if (present(integration_max_step_scale)) st%max_step_scale = integration_max_step_scale
         if (present(integration_max_error_scale)) st%max_error_scale = integration_max_error_scale
         mpts = MAX_STREAM_PTS
         if (present(max_stream_points)) mpts = max_stream_points
         st%max_pts = mpts
-        if (st%mnx < 1 .or. st%mny < 1) return
         allocate (st%mask(st%mny, st%mnx), st%claim(2, st%mnx*st%mny))
         st%mask = 0
         st%g2mx = real(st%mnx - 1, dp)/real(nx - 1, dp)
@@ -4730,9 +4723,9 @@ contains
             ax(cur_i)%img_vmax = hi
         end if
 
-        allocate (xs(mpts), ys(mpts))
-        allocate (tx(mpts), ty(mpts))
-        allocate (cum(mpts))
+        allocate (xs(2*mpts - 1), ys(2*mpts - 1))
+        allocate (tx(2*mpts - 1), ty(2*mpts - 1))
+        allocate (cum(2*mpts - 1))
         nseed = st%mnx*st%mny
         narrows = 1
         if (present(num_arrows)) narrows = num_arrows
@@ -4827,7 +4820,16 @@ contains
                 allocate (ax(cur_i)%series(is)%qu(na), ax(cur_i)%series(is)%qv(na))
                 ax(cur_i)%series(is)%qu = ahu(1:na)
                 ax(cur_i)%series(is)%qv = ahv(1:na)
-                if (present(arrowsize)) ax(cur_i)%series(is)%linewidth = arrowsize
+                if (present(lw)) ax(cur_i)%series(is)%linewidth = lw
+                if (present(arrowsize)) ax(cur_i)%series(is)%arrow_size = arrowsize
+                if (map_lw) then
+                    allocate (ax(cur_i)%series(is)%psize(na))
+                    do j = 1, na
+                        ax(cur_i)%series(is)%psize(j) = stream_interp(lw_field, &
+                            max(0.0_dp, min(real(nx - 1, dp), (ahx(j) - x0)/dx)), &
+                            max(0.0_dp, min(real(ny - 1, dp), (ahy(j) - y0)/dy)))
+                    end do
+                end if
                 if (map_color) then
                     allocate (ax(cur_i)%series(is)%pcolor(na))
                     do j = 1, na
@@ -4854,6 +4856,37 @@ contains
         end if
         ax(cur_i)%room_sticks = .true.
     end subroutine streamplot
+
+    subroutine stream_grid_spacing(coords, name, spacing)
+        real(dp), intent(in) :: coords(:)
+        character(len=*), intent(in) :: name
+        real(dp), intent(out) :: spacing
+        real(dp) :: expected, tol
+        integer :: i
+
+        if (.not. all(ieee_is_finite(coords))) &
+            call contract_error("streamplot: "//name//" coordinates must be finite")
+        do i = 2, size(coords)
+            if (coords(i) <= coords(i - 1)) &
+                call contract_error("streamplot: "//name//" coordinates must be strictly increasing")
+        end do
+        spacing = coords(size(coords)) - coords(1)
+        if (.not. ieee_is_finite(spacing)) &
+            call contract_error("streamplot: "//name//" coordinate spacing must be finite")
+        spacing = spacing/real(size(coords) - 1, dp)
+        if (spacing <= 0.0_dp) &
+            call contract_error("streamplot: "//name//" coordinate spacing must be positive")
+        do i = 2, size(coords)
+            expected = coords(1) + real(i - 1, dp)*spacing
+            if (.not. ieee_is_finite(expected)) &
+                call contract_error("streamplot: "//name//" coordinate spacing must be finite")
+            ! Permit coordinate roundoff, but not a substantial fraction of a grid cell.
+            tol = min(1.0e-2_dp*spacing, 8.0_dp*epsilon(spacing)* &
+                      max(abs(coords(1)), abs(coords(i)), abs(spacing)))
+            if (abs(coords(i) - expected) > tol) &
+                call contract_error("streamplot: "//name//" coordinates must be evenly spaced")
+        end do
+    end subroutine stream_grid_spacing
 
     ! Seed points spiral inwards from the corner of the mask, which is what
     ! gives the boundary streamlines first claim on the cells.
@@ -5021,9 +5054,7 @@ contains
         call stream_rk12(st, x0, y0, 1, st%fx, st%fy, nf, sf)
         tot = sb + sf
 
-        ! The join can hold up to twice a direction's worth of points, so it
-        ! is cut off at what the caller's arrays take; a line this long has
-        ! long since stopped being faithful to the field anyway.
+        ! Both traces include the seed, which is kept only once in the join.
         do j = nb, 1, -1
             if (np >= size(xs)) exit
             np = np + 1
