@@ -134,22 +134,29 @@ module fplotlib_state
     integer, parameter :: SERIES_TRISURF = 22
     ! BAR3D: boxes standing on (x, y, z), dx by dy wide and z2 - z tall.
     integer, parameter :: SERIES_BAR3D = 23
+    integer, parameter :: SERIES_STREAM = 24
     ! The most points one streamline may have.
     integer, parameter :: MAX_STREAM_PTS = 20000
 
     ! Working state for streamplot: the field in grid coordinates, and the
     ! coarse mask that keeps the streamlines apart by refusing a second one
-    ! through any cell.
+    ! through any cell. max_pts caps the points one integration direction
+    ! may store, and bx, by, fx, fy hold the backward and forward traces it
+    ! fills once per call instead of once per seed.
     type :: stream_t
         integer :: nx = 0, ny = 0
         real(dp), allocatable :: u(:, :), v(:, :), sp(:, :)
         integer :: mnx = 30, mny = 30
+        real(dp) :: max_step_scale = 1.0_dp, max_error_scale = 1.0_dp
+        logical :: broken = .true.
+        integer :: max_pts = MAX_STREAM_PTS
         integer, allocatable :: mask(:, :)
         real(dp) :: g2mx = 1.0_dp, g2my = 1.0_dp
         real(dp) :: m2gx = 1.0_dp, m2gy = 1.0_dp
         integer :: cx = -1, cy = -1
         integer :: nclaim = 0
         integer, allocatable :: claim(:, :)
+        real(dp), allocatable :: bx(:), by(:), fx(:), fy(:)
     end type stream_t
 
     type :: series_t
@@ -219,6 +226,7 @@ module fplotlib_state
         integer :: linestyle = LINE_SOLID
         real(dp) :: linewidth = 1.5_dp
         real(dp) :: markersize = 6.0_dp
+        real(dp) :: arrow_size = 1.0_dp
         ! Marker colours, empty meaning "the colour of the line", and a
         ! stride so that only every n-th point carries a marker.
         character(len=7) :: mfc = "", mec = ""

@@ -259,7 +259,7 @@ contains
     subroutine tight_layout(pad)
         real(dp), intent(in), optional :: pad
         real(dp) :: p, W, H, need_l, need_b, need_t, need_r, inner_l, inner_b
-        real(dp) :: inner_t, gp
+        real(dp) :: inner_t, inner_r, gp
         integer :: i
 
         call ensure_fig()
@@ -280,15 +280,19 @@ contains
         inner_l = 0.0_dp
         inner_b = 0.0_dp
         inner_t = 0.0_dp
+        inner_r = 0.0_dp
         do i = 1, n_ax
             ! An axes the caller placed itself is not the grid's business.
             if (ax(i)%fixed_pos .or. ax(i)%inset_of > 0) cycle
             need_l = max(need_l, decor_left(ax(i)))
             need_b = max(need_b, decor_bottom(ax(i), W, H))
             need_t = max(need_t, decor_top(ax(i)))
+            need_r = max(need_r, decor_right(ax(i), W, H))
             ! Only axes away from the left column and the bottom row put
             ! decorations into the gaps between subplots.
             if (ax(i)%g_col > 0) inner_l = max(inner_l, decor_left(ax(i)))
+            if (ax(i)%g_col + ax(i)%g_colspan < grid_n) &
+                inner_r = max(inner_r, decor_right(ax(i), W, H))
             if (ax(i)%g_row + ax(i)%g_rowspan < grid_m) &
                 inner_b = max(inner_b, decor_bottom(ax(i), W, H))
             ! and the row below puts its title into the same gap.
@@ -316,7 +320,7 @@ contains
         ! constrained_layout pads both sides of a gap; tight_layout the one.
         gp = p
         if (fig_constrained) gp = 2.0_dp * p
-        fig_wspace = spacing_for((gp + inner_l) / W, fig_right - fig_left, grid_n)
+        fig_wspace = spacing_for((gp + inner_l + inner_r) / W, fig_right - fig_left, grid_n)
         fig_hspace = spacing_for((gp + inner_b + inner_t) / H, fig_top - fig_bottom, grid_m)
         call layout_grid()
     end subroutine tight_layout
@@ -1792,15 +1796,24 @@ contains
         real(dp), parameter :: HEAD_L = 4.0_dp, HEAD_W = 2.0_dp
         real(dp) :: x0, y0, dx, dy, mag, ct, st, px(4), py(4)
         real(dp) :: dist, cs, sn, d, lw
+        character(len=7) :: color
         integer :: j
 
         dist = hypot(HEAD_L, HEAD_W)
         cs = HEAD_L/dist
         sn = HEAD_W/dist
-        lw = s%linewidth
-        d = dist + 0.5_dp*lw/sn
+        if (s%arrow_size <= 0.0_dp) return
 
         do j = 1, s%n
+            lw = s%linewidth
+            if (allocated(s%psize)) lw = s%psize(j)
+            d = dist*s%arrow_size + 0.5_dp*lw/sn
+            if (allocated(s%pcolor)) then
+                ! Each arrow follows the colour of the field at its position.
+                color = s%pcolor(j)
+            else
+                color = s%color
+            end if
             x0 = map_x(s%x(j), xmin, xmax, ax_l, ax_w, xsc)
             y0 = map_y(s%y(j), ymin, ymax, ax_b, ax_h, ysc)
             ! The direction is given in data units, so it has to go through
@@ -1823,10 +1836,33 @@ contains
             py(3) = y0 - d*(cs*st - sn*ct)
             px(4) = px(1)
             py(4) = py(1)
-            call append_polygon(b, px, py, 3, trim(s%color), s%alpha)
-            call append_stroke_path(b, px, py, 4, trim(s%color), lw, s%alpha)
+            call append_polygon(b, px, py, 3, trim(color), s%alpha)
+            call append_stroke_path(b, px, py, 4, trim(color), lw, s%alpha)
         end do
     end subroutine append_arrowheads
+
+    subroutine append_stream(b, s, xmin, xmax, ymin, ymax, ax_l, ax_w, ax_b, ax_h, xsc, ysc)
+        class(renderer_t), intent(inout) :: b
+        type(series_t), intent(in) :: s
+        real(dp), intent(in) :: xmin, xmax, ymin, ymax, ax_l, ax_w, ax_b, ax_h
+        type(scale_t), intent(in) :: xsc, ysc
+        integer :: j
+        character(len=7) :: color
+        real(dp) :: lw
+
+        do j = 1, s%n - 1
+            color = s%color
+            if (allocated(s%pcolor)) color = s%pcolor(j)
+            lw = s%linewidth
+            if (allocated(s%psize)) lw = s%psize(j)
+            if (lw <= 0.0_dp) cycle
+            call append_line(b, map_x(s%x(j), xmin, xmax, ax_l, ax_w, xsc), &
+                             map_y(s%y(j), ymin, ymax, ax_b, ax_h, ysc), &
+                             map_x(s%x(j + 1), xmin, xmax, ax_l, ax_w, xsc), &
+                             map_y(s%y(j + 1), ymin, ymax, ax_b, ax_h, ysc), &
+                             trim(color), lw, LINE_SOLID, s%alpha)
+        end do
+    end subroutine append_stream
 
     subroutine append_fill(b, s, xmin, xmax, ymin, ymax, ax_l, ax_w, ax_b, ax_h, xsc, ysc)
         class(renderer_t), intent(inout) :: b
@@ -4751,6 +4787,10 @@ contains
             case (SERIES_ARROWHEAD)
                 call append_arrowheads(b, a%series(i), xmin, xmax, ymin, ymax, &
                                        ax_l, ax_w, ax_b, ax_h, xsc, ysc)
+                cycle
+            case (SERIES_STREAM)
+                call append_stream(b, a%series(i), xmin, xmax, ymin, ymax, &
+                                   ax_l, ax_w, ax_b, ax_h, xsc, ysc)
                 cycle
             case (SERIES_HSPAN, SERIES_VSPAN)
                 call append_span(b, a%series(i), xmin, xmax, ymin, ymax, &

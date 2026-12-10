@@ -2206,19 +2206,33 @@ contains
         call polar(theta, r, color, label, lw, linestyle, marker, alpha)
     end subroutine ax_polar
 
-    subroutine ax_streamplot(self, x, y, u, v, density, color, lw, arrowsize)
+    subroutine ax_streamplot(self, x, y, u, v, density, color, lw, arrowsize, &
+                             density_xy, color_field, lw_field, cmap, start_points, &
+                             num_arrows, broken_streamlines, integration_max_step_scale, &
+                             integration_max_error_scale, max_stream_points)
         class(axes), intent(in) :: self
         real(dp), intent(in) :: x(:), y(:), u(:, :), v(:, :)
         real(dp), intent(in), optional :: density, lw, arrowsize
+        real(dp), intent(in), optional :: density_xy(2), color_field(:, :), lw_field(:, :)
+        real(dp), intent(in), optional :: start_points(:, :)
+        real(dp), intent(in), optional :: integration_max_step_scale, integration_max_error_scale
+        integer, intent(in), optional :: num_arrows, max_stream_points
+        logical, intent(in), optional :: broken_streamlines
         character(len=*), intent(in), optional :: color
+        character(len=*), intent(in), optional :: cmap
 
         ! Arguments checked as tools/gen_arg_checks.py tables them.
         call check_size_arg("streamplot", "density", density)
         call check_size_arg("streamplot", "lw", lw)
         call check_size_arg("streamplot", "arrowsize", arrowsize)
+        call check_finite_args("streamplot", "density_xy", density_xy)
+        call check_positive_arg("streamplot", "integration_max_step_scale", integration_max_step_scale)
+        call check_positive_arg("streamplot", "integration_max_error_scale", integration_max_error_scale)
 
         call ax_sca(self)
-        call streamplot(x, y, u, v, density, color, lw, arrowsize)
+        call streamplot(x, y, u, v, density, color, lw, arrowsize, density_xy, color_field, &
+                        lw_field, cmap, start_points, num_arrows, broken_streamlines, &
+                        integration_max_step_scale, integration_max_error_scale, max_stream_points)
     end subroutine ax_streamplot
 
     subroutine ax_table(self, cell_text, col_labels, row_labels, col_widths, loc, fontsize)
@@ -3619,6 +3633,12 @@ contains
         if (.not. all(ieee_is_finite(v))) call contract_error(proc//": "//name//" must be finite")
     end subroutine check_finite_args
 
+    subroutine check_finite_grid_arg(proc, name, v)
+        character(len=*), intent(in) :: proc, name
+        real(dp), intent(in) :: v(:, :)
+        if (.not. all(ieee_is_finite(v))) call contract_error(proc//": "//name//" must be finite")
+    end subroutine check_finite_grid_arg
+
     subroutine check_size_args(proc, name, v)
         character(len=*), intent(in) :: proc, name
         real(dp), intent(in), optional :: v(:)
@@ -4556,46 +4576,97 @@ contains
         ax(cur_i)%has_table = .true.
     end subroutine table
 
-    ! Streamlines of a vector field. This follows matplotlib closely: the
-    ! field is integrated with an adaptive Heun step in grid coordinates,
-    ! seeds spiral inwards from the corner of a 30x30 mask, and a line stops
-    ! as soon as it enters a cell another line already went through.
+    ! Streamlines use an adaptive Heun step in grid coordinates. Automatic
+    ! seeds spiral inwards from the corner of a density mask; optional fields
+    ! colour and size individual segments, and explicit seeds and integration
+    ! controls provide the corresponding streamplot customization.
     !
     ! u and v are indexed (row, column), that is (y, x), as everywhere else.
-    subroutine streamplot(x, y, u, v, density, color, lw, arrowsize)
+    subroutine streamplot(x, y, u, v, density, color, lw, arrowsize, density_xy, color_field, &
+                          lw_field, cmap, start_points, num_arrows, broken_streamlines, &
+                          integration_max_step_scale, integration_max_error_scale, max_stream_points)
         real(dp), intent(in) :: x(:), y(:), u(:, :), v(:, :)
         real(dp), intent(in), optional :: density, lw, arrowsize
+        real(dp), intent(in), optional :: density_xy(2), color_field(:, :), lw_field(:, :)
+        real(dp), intent(in), optional :: start_points(:, :)
+        real(dp), intent(in), optional :: integration_max_step_scale, integration_max_error_scale
+        integer, intent(in), optional :: num_arrows, max_stream_points
+        logical, intent(in), optional :: broken_streamlines
         character(len=*), intent(in), optional :: color
+        character(len=*), intent(in), optional :: cmap
         type(stream_t) :: st
         real(dp), parameter :: MINLENGTH = 0.1_dp
-        real(dp), allocatable :: xs(:), ys(:), tx(:), ty(:), ahx(:), ahy(:), ahu(:), ahv(:)
-        real(dp) :: dx, dy, x0, y0, dens, tot, sl, half, ca
-        integer :: nx, ny, i, j, np, is, na, k, nseed, sx, sy, sd(5)
+        real(dp), allocatable :: xs(:), ys(:), tx(:), ty(:), cum(:), ahx(:), ahy(:), ahu(:), ahv(:)
+        real(dp) :: dx, dy, x0, y0, densx, densy, tot, sl, target, ca, lo, hi, val
+        integer :: nx, ny, i, j, np, is, na, k, nseed, sx, sy, sd(5), narrows, cm, mpts
         character(len=32) :: col
+        logical :: broken, use_seeds, map_color, map_lw
 
         ! Arguments checked as tools/gen_arg_checks.py tables them.
         call check_size_arg("streamplot", "density", density)
         call check_size_arg("streamplot", "lw", lw)
         call check_size_arg("streamplot", "arrowsize", arrowsize)
+        call check_finite_args("streamplot", "density_xy", density_xy)
+        call check_positive_arg("streamplot", "integration_max_step_scale", integration_max_step_scale)
+        call check_positive_arg("streamplot", "integration_max_error_scale", integration_max_error_scale)
 
         ! Each unit of density is a 30 by 30 grid of cells to keep track of,
         ! and as many lines to draw.
         if (present(density)) then
+            if (density <= 0.0_dp) call contract_error("streamplot: density must be positive")
             if (density > 10.0_dp) call contract_error("streamplot: density must be at most 10")
+        end if
+        if (present(density_xy)) then
+            if (any(density_xy <= 0.0_dp) .or. any(density_xy > 10.0_dp)) &
+                call contract_error("streamplot: density_xy must be positive and at most 10")
         end if
         call ensure_fig()
         nx = size(x)
         ny = size(y)
         if (nx < 2 .or. ny < 2) return
-        if (size(u, 1) /= ny .or. size(u, 2) /= nx) return
-        if (size(v, 1) /= ny .or. size(v, 2) /= nx) return
+        if (size(u, 1) /= ny .or. size(u, 2) /= nx) &
+            call contract_error("streamplot: u must have shape (size(y), size(x))")
+        if (size(v, 1) /= ny .or. size(v, 2) /= nx) &
+            call contract_error("streamplot: v must have shape (size(y), size(x))")
+        if (present(color_field)) then
+            call check_finite_grid_arg("streamplot", "color_field", color_field)
+            if (size(color_field, 1) /= ny .or. size(color_field, 2) /= nx) &
+                call contract_error("streamplot: color_field must have shape (size(y), size(x))")
+        end if
+        if (present(lw_field)) then
+            call check_finite_grid_arg("streamplot", "lw_field", lw_field)
+            if (size(lw_field, 1) /= ny .or. size(lw_field, 2) /= nx) &
+                call contract_error("streamplot: lw_field must have shape (size(y), size(x))")
+            if (any(lw_field < 0.0_dp)) call contract_error("streamplot: lw_field must be non-negative")
+        end if
+        if (present(start_points)) then
+            call check_finite_grid_arg("streamplot", "start_points", start_points)
+            if (size(start_points, 1) /= 2) &
+                call contract_error("streamplot: start_points must have shape (2, n)")
+        end if
+        if (present(num_arrows)) then
+            if (num_arrows < 0 .or. num_arrows > 1000000) &
+                call contract_error("streamplot: num_arrows must be from 0 to 1000000")
+        end if
+        if (present(max_stream_points)) then
+            if (max_stream_points < 2 .or. max_stream_points > MAX_STREAM_PTS) &
+                call contract_error("streamplot: max_stream_points must be from 2 to 20000")
+        end if
 
-        dx = x(2) - x(1)
-        dy = y(2) - y(1)
+        call stream_grid_spacing(x, "x", dx)
+        call stream_grid_spacing(y, "y", dy)
         x0 = x(1)
         y0 = y(1)
-        dens = 1.0_dp
-        if (present(density)) dens = density
+        densx = 1.0_dp
+        densy = 1.0_dp
+        if (present(density)) then
+            densx = density
+            densy = density
+        end if
+        if (present(density_xy)) then
+            densx = density_xy(1)
+            densy = density_xy(2)
+        end if
 
         ! Velocities in grid coordinates, and the speed in axes coordinates,
         ! which is what the arc length is measured in.
@@ -4606,9 +4677,13 @@ contains
         st%v = v/dy
         st%sp = sqrt((st%u/real(nx - 1, dp))**2 + (st%v/real(ny - 1, dp))**2)
 
-        st%mnx = int(30.0_dp*dens)
-        st%mny = int(30.0_dp*dens)
-        if (st%mnx < 1 .or. st%mny < 1) return
+        st%mnx = max(2, int(30.0_dp*densx))
+        st%mny = max(2, int(30.0_dp*densy))
+        if (present(integration_max_step_scale)) st%max_step_scale = integration_max_step_scale
+        if (present(integration_max_error_scale)) st%max_error_scale = integration_max_error_scale
+        mpts = MAX_STREAM_PTS
+        if (present(max_stream_points)) mpts = max_stream_points
+        st%max_pts = mpts
         allocate (st%mask(st%mny, st%mnx), st%claim(2, st%mnx*st%mny))
         st%mask = 0
         st%g2mx = real(st%mnx - 1, dp)/real(nx - 1, dp)
@@ -4619,57 +4694,124 @@ contains
         st%m2gx = 1.0_dp/st%g2mx
         st%m2gy = 1.0_dp/st%g2my
 
+        map_color = present(color_field)
+        map_lw = present(lw_field)
         col = resolve_color(color, ca)
         if (len_trim(col) == 0) then
-            col = cycle_color(ax(cur_i)%color_cycle)
-            ax(cur_i)%color_cycle = ax(cur_i)%color_cycle + 1
+            if (map_color) then
+                ! Every segment takes its colour from pcolor, so the series
+                ! colour is never drawn: keep it fixed rather than let
+                ! new_shape_series cycle the colour cycle for us.
+                col = "black"
+            else
+                col = cycle_color(ax(cur_i)%color_cycle)
+                ax(cur_i)%color_cycle = ax(cur_i)%color_cycle + 1
+            end if
+        end if
+        cm = CMAP_VIRIDIS
+        if (present(cmap)) cm = cmap_from_str(cmap)
+        if (map_color) then
+            lo = minval(color_field, mask=ieee_is_finite(color_field))
+            hi = maxval(color_field, mask=ieee_is_finite(color_field))
+            if (.not. ieee_is_finite(lo) .or. .not. ieee_is_finite(hi)) then
+                call contract_error("streamplot: color_field must contain finite values")
+            end if
+            if (hi <= lo) hi = lo + 1.0_dp
+            ax(cur_i)%has_cmap_src = .true.
+            ax(cur_i)%img_cmap = cm
+            ax(cur_i)%img_vmin = lo
+            ax(cur_i)%img_vmax = hi
         end if
 
-        allocate (xs(MAX_STREAM_PTS), ys(MAX_STREAM_PTS))
-        allocate (tx(MAX_STREAM_PTS), ty(MAX_STREAM_PTS))
+        allocate (xs(2*mpts - 1), ys(2*mpts - 1))
+        allocate (tx(2*mpts - 1), ty(2*mpts - 1))
+        allocate (cum(2*mpts - 1))
         nseed = st%mnx*st%mny
-        allocate (ahx(nseed), ahy(nseed), ahu(nseed), ahv(nseed))
+        narrows = 1
+        if (present(num_arrows)) narrows = num_arrows
+        if (present(start_points)) nseed = size(start_points, 2)
+        if (nseed > 0) then
+            if (narrows > 1000000/nseed) &
+                call contract_error("streamplot: total number of arrows must be at most 1000000")
+        end if
+        allocate (ahx(nseed*narrows), ahy(nseed*narrows), ahu(nseed*narrows), ahv(nseed*narrows))
         na = 0
+        broken = .true.
+        if (present(broken_streamlines)) broken = broken_streamlines
+        st%broken = broken
 
         sx = 0
         sy = 0
+        use_seeds = present(start_points)
         do i = 1, nseed
-            call stream_seed(st%mnx, st%mny, i, sx, sy, sd)
-            if (st%mask(sy + 1, sx + 1) /= 0) cycle
-            call stream_line(st, real(sx, dp)*st%m2gx, real(sy, dp)*st%m2gy, &
-                             xs, ys, np, tot)
+            if (use_seeds) then
+                if (start_points(1, i) < x(1) .or. start_points(1, i) > x(nx) .or. &
+                    start_points(2, i) < y(1) .or. start_points(2, i) > y(ny)) &
+                    call contract_error("streamplot: start_points must lie within the grid")
+                sx = nint((start_points(1, i) - x0)/dx*st%g2mx)
+                sy = nint((start_points(2, i) - y0)/dy*st%g2my)
+                if (st%mask(sy + 1, sx + 1) /= 0 .and. broken) cycle
+                call stream_line(st, (start_points(1, i) - x0)/dx, &
+                                 (start_points(2, i) - y0)/dy, xs, ys, np, tot)
+            else
+                call stream_seed(st%mnx, st%mny, i, sx, sy, sd)
+                if (st%mask(sy + 1, sx + 1) /= 0 .and. broken) cycle
+                call stream_line(st, real(sx, dp)*st%m2gx, real(sy, dp)*st%m2gy, &
+                                 xs, ys, np, tot)
+            end if
             if (np < 2 .or. tot <= MINLENGTH) cycle
 
             do j = 1, np
                 tx(j) = x0 + xs(j)*dx
                 ty(j) = y0 + ys(j)*dy
             end do
-            is = new_shape_series(SERIES_LINE, tx(1:np), ty(1:np), trim(col))
+            if (map_color .or. map_lw) then
+                is = new_shape_series(SERIES_STREAM, tx(1:np), ty(1:np), trim(col))
+            else
+                is = new_shape_series(SERIES_LINE, tx(1:np), ty(1:np), trim(col))
+            end if
             if (is < 1) cycle
-            if (present(lw)) ax(cur_i)%series(is)%linewidth = lw
+            if (map_color) then
+                allocate (ax(cur_i)%series(is)%pcolor(np - 1))
+                do j = 1, np - 1
+                    val = stream_interp(color_field, 0.5_dp*(xs(j) + xs(j + 1)), &
+                                         0.5_dp*(ys(j) + ys(j + 1)))
+                    ax(cur_i)%series(is)%pcolor(j) = cmap_color(cm, lin_frac(val, lo, hi))
+                end do
+            end if
+            if (map_color .or. map_lw) then
+                allocate (ax(cur_i)%series(is)%psize(np - 1))
+                do j = 1, np - 1
+                    if (map_lw) then
+                        val = stream_interp(lw_field, 0.5_dp*(xs(j) + xs(j + 1)), &
+                                            0.5_dp*(ys(j) + ys(j + 1)))
+                    else
+                        val = rc_lw
+                        if (present(lw)) val = lw
+                    end if
+                    ax(cur_i)%series(is)%psize(j) = max(0.0_dp, val)
+                end do
+            else if (present(lw)) then
+                ax(cur_i)%series(is)%linewidth = lw
+            end if
 
-            ! One arrowhead per line, at the halfway point along it.
+            ! Place evenly spaced arrowheads by distance along the streamline.
             sl = 0.0_dp
             do j = 1, np - 1
                 sl = sl + hypot(tx(j + 1) - tx(j), ty(j + 1) - ty(j))
+                cum(j) = sl
             end do
-            half = 0.5_dp*sl
-            sl = 0.0_dp
-            k = np - 1
-            do j = 1, np - 1
-                sl = sl + hypot(tx(j + 1) - tx(j), ty(j + 1) - ty(j))
-                if (sl >= half) then
-                    k = j
-                    exit
-                end if
+            do k = 1, narrows
+                target = real(k, dp)*sl/real(narrows + 1, dp)
+                do j = 1, np - 1
+                    if (cum(j) >= target) exit
+                end do
+                na = na + 1
+                ahx(na) = 0.5_dp*(tx(j) + tx(j + 1))
+                ahy(na) = 0.5_dp*(ty(j) + ty(j + 1))
+                ahu(na) = tx(j + 1) - tx(j)
+                ahv(na) = ty(j + 1) - ty(j)
             end do
-            na = na + 1
-            ! The tip sits where matplotlib puts the head of its arrow patch,
-            ! at the middle of the segment the halfway point falls in.
-            ahx(na) = 0.5_dp*(tx(k) + tx(k + 1))
-            ahy(na) = 0.5_dp*(ty(k) + ty(k + 1))
-            ahu(na) = tx(k + 1) - tx(k)
-            ahv(na) = ty(k + 1) - ty(k)
         end do
 
         if (na > 0) then
@@ -4678,6 +4820,27 @@ contains
                 allocate (ax(cur_i)%series(is)%qu(na), ax(cur_i)%series(is)%qv(na))
                 ax(cur_i)%series(is)%qu = ahu(1:na)
                 ax(cur_i)%series(is)%qv = ahv(1:na)
+                if (present(lw)) ax(cur_i)%series(is)%linewidth = lw
+                if (present(arrowsize)) ax(cur_i)%series(is)%arrow_size = arrowsize
+                if (map_lw) then
+                    allocate (ax(cur_i)%series(is)%psize(na))
+                    do j = 1, na
+                        ax(cur_i)%series(is)%psize(j) = stream_interp(lw_field, &
+                            max(0.0_dp, min(real(nx - 1, dp), (ahx(j) - x0)/dx)), &
+                            max(0.0_dp, min(real(ny - 1, dp), (ahy(j) - y0)/dy)))
+                    end do
+                end if
+                if (map_color) then
+                    allocate (ax(cur_i)%series(is)%pcolor(na))
+                    do j = 1, na
+                        sx = nint((ahx(j) - x0)/dx)
+                        sy = nint((ahy(j) - y0)/dy)
+                        sx = max(0, min(nx - 1, sx))
+                        sy = max(0, min(ny - 1, sy))
+                        val = stream_interp(color_field, real(sx, dp), real(sy, dp))
+                        ax(cur_i)%series(is)%pcolor(j) = cmap_color(cm, lin_frac(val, lo, hi))
+                    end do
+                end if
             end if
         end if
 
@@ -4693,6 +4856,37 @@ contains
         end if
         ax(cur_i)%room_sticks = .true.
     end subroutine streamplot
+
+    subroutine stream_grid_spacing(coords, name, spacing)
+        real(dp), intent(in) :: coords(:)
+        character(len=*), intent(in) :: name
+        real(dp), intent(out) :: spacing
+        real(dp) :: expected, tol
+        integer :: i
+
+        if (.not. all(ieee_is_finite(coords))) &
+            call contract_error("streamplot: "//name//" coordinates must be finite")
+        do i = 2, size(coords)
+            if (coords(i) <= coords(i - 1)) &
+                call contract_error("streamplot: "//name//" coordinates must be strictly increasing")
+        end do
+        spacing = coords(size(coords)) - coords(1)
+        if (.not. ieee_is_finite(spacing)) &
+            call contract_error("streamplot: "//name//" coordinate spacing must be finite")
+        spacing = spacing/real(size(coords) - 1, dp)
+        if (spacing <= 0.0_dp) &
+            call contract_error("streamplot: "//name//" coordinate spacing must be positive")
+        do i = 2, size(coords)
+            expected = coords(1) + real(i - 1, dp)*spacing
+            if (.not. ieee_is_finite(expected)) &
+                call contract_error("streamplot: "//name//" coordinate spacing must be finite")
+            ! Permit coordinate roundoff, but not a substantial fraction of a grid cell.
+            tol = min(1.0e-2_dp*spacing, 8.0_dp*epsilon(spacing)* &
+                      max(abs(coords(1)), abs(coords(i)), abs(spacing)))
+            if (abs(coords(i) - expected) > tol) &
+                call contract_error("streamplot: "//name//" coordinates must be evenly spaced")
+        end do
+    end subroutine stream_grid_spacing
 
     ! Seed points spiral inwards from the corner of the mask, which is what
     ! gives the boundary streamlines first claim on the cells.
@@ -4815,7 +5009,9 @@ contains
         my = nint(yg*st%g2my)
         if (mx == st%cx .and. my == st%cy) return
         if (st%mask(my + 1, mx + 1) /= 0) then
-            ok = .false.
+            ok = .not. st%broken
+            st%cx = mx
+            st%cy = my
             return
         end if
         st%nclaim = st%nclaim + 1
@@ -4828,14 +5024,14 @@ contains
 
     ! A whole streamline through the seed: backwards from it, then forwards,
     ! joined up. The cells claimed along the way are released again if the
-    ! line turns out to be too short to keep.
+    ! line turns out to be too short to keep. The traces live in st, so the
+    ! allocation happens once per call rather than once per seed.
     subroutine stream_line(st, x0, y0, xs, ys, np, tot)
         type(stream_t), intent(inout) :: st
         real(dp), intent(in) :: x0, y0
         real(dp), intent(inout) :: xs(:), ys(:)
         integer, intent(out) :: np
         real(dp), intent(out) :: tot
-        real(dp), allocatable :: bx(:), by(:), fx(:), fy(:)
         real(dp) :: sb, sf
         integer :: nb, nf, j
         logical :: ok
@@ -4848,23 +5044,28 @@ contains
         call stream_claim(st, x0, y0, ok)
         if (.not. ok) return
 
-        allocate (bx(MAX_STREAM_PTS), by(MAX_STREAM_PTS))
-        allocate (fx(MAX_STREAM_PTS), fy(MAX_STREAM_PTS))
-        call stream_rk12(st, x0, y0, -1, bx, by, nb, sb)
+        if (.not. allocated(st%bx)) then
+            allocate (st%bx(st%max_pts), st%by(st%max_pts))
+            allocate (st%fx(st%max_pts), st%fy(st%max_pts))
+        end if
+        call stream_rk12(st, x0, y0, -1, st%bx, st%by, nb, sb)
         st%cx = nint(x0*st%g2mx)
         st%cy = nint(y0*st%g2my)
-        call stream_rk12(st, x0, y0, 1, fx, fy, nf, sf)
+        call stream_rk12(st, x0, y0, 1, st%fx, st%fy, nf, sf)
         tot = sb + sf
 
+        ! Both traces include the seed, which is kept only once in the join.
         do j = nb, 1, -1
+            if (np >= size(xs)) exit
             np = np + 1
-            xs(np) = bx(j)
-            ys(np) = by(j)
+            xs(np) = st%bx(j)
+            ys(np) = st%by(j)
         end do
         do j = 2, nf
+            if (np >= size(xs)) exit
             np = np + 1
-            xs(np) = fx(j)
-            ys(np) = fy(j)
+            xs(np) = st%fx(j)
+            ys(np) = st%fy(j)
         end do
         if (tot <= 0.1_dp) then
             do j = 1, st%nclaim
@@ -4882,12 +5083,15 @@ contains
         real(dp), intent(inout) :: xs(:), ys(:)
         integer, intent(out) :: np
         real(dp), intent(out) :: tot
-        real(dp), parameter :: MAXERROR = 0.003_dp, MAXLENGTH = 4.0_dp
+        real(dp), parameter :: BASE_MAXERROR = 0.003_dp, MAXLENGTH = 4.0_dp
+        real(dp) :: maxerror
         real(dp) :: maxds, ds, xi, yi, k1x, k1y, k2x, k2y, dx1, dy1, dx2, dy2, err
         integer :: code
         logical :: ok
 
-        maxds = min(1.0_dp/real(st%mnx, dp), 1.0_dp/real(st%mny, dp), 0.1_dp)
+        maxds = min(1.0_dp/real(st%mnx, dp), 1.0_dp/real(st%mny, dp), 0.1_dp) &
+                *st%max_step_scale
+        maxerror = BASE_MAXERROR*st%max_error_scale
         ds = maxds
         tot = 0.0_dp
         xi = x0
@@ -4927,7 +5131,7 @@ contains
             ! same thing whatever the grid.
             err = hypot((dx2 - dx1)/real(st%nx - 1, dp), (dy2 - dy1)/real(st%ny - 1, dp))
 
-            if (err < MAXERROR) then
+            if (err < maxerror) then
                 xi = xi + dx2
                 yi = yi + dy2
                 ! Leaving the grid ends the line here: matplotlib only takes
@@ -4943,7 +5147,7 @@ contains
             if (err == 0.0_dp) then
                 ds = maxds
             else
-                ds = min(maxds, 0.85_dp*ds*sqrt(MAXERROR/err))
+                ds = min(maxds, 0.85_dp*ds*sqrt(maxerror/err))
             end if
         end do
     end subroutine stream_rk12
@@ -6450,18 +6654,24 @@ contains
         real(dp), intent(in), optional :: lw, alpha
         character(len=*), intent(in), optional :: facecolor, edgecolor, hatch
         logical, intent(in), optional :: fill
+        logical :: no_face
         integer :: is
 
         ! Arguments checked as tools/gen_arg_checks.py tables them.
         call check_size_arg("add_polygon", "lw", lw)
         call check_unit_arg("add_polygon", "alpha", alpha)
+        no_face = present(facecolor) .and. lower(trim(facecolor)) == "none"
 
         call ensure_fig()
-        is = new_shape_series(SERIES_PATCH, x, y, facecolor, alpha=alpha)
+        if (no_face) then
+            is = new_shape_series(SERIES_PATCH, x, y, alpha=alpha)
+        else
+            is = new_shape_series(SERIES_PATCH, x, y, facecolor, alpha=alpha)
+        end if
         if (is == 0) return
         ! A patch does not take a turn of the color cycle: matplotlib gives
         ! every one of them the same first color unless told otherwise.
-        if (.not. present(facecolor)) then
+        if (.not. present(facecolor) .or. no_face) then
             ax(cur_i)%series(is)%color = "#1f77b4"
             ax(cur_i)%color_cycle = ax(cur_i)%color_cycle - 1
         end if
@@ -6469,7 +6679,13 @@ contains
         if (present(edgecolor)) ax(cur_i)%series(is)%edgecolor = resolve_color(edgecolor)
         ax(cur_i)%series(is)%edgewidth = 1.0_dp
         if (present(lw)) ax(cur_i)%series(is)%edgewidth = lw
-        if (present(fill)) ax(cur_i)%series(is)%patch_fill = fill
+        if (no_face) then
+            ! matplotlib's facecolor="none": a transparent face, so only
+            ! the edge and any hatch show.
+            ax(cur_i)%series(is)%patch_fill = .false.
+        else if (present(fill)) then
+            ax(cur_i)%series(is)%patch_fill = fill
+        end if
         if (present(hatch)) ax(cur_i)%series(is)%hatch = hatch
         if (present(edgecolor)) ax(cur_i)%series(is)%hcolor = resolve_color(edgecolor)
     end subroutine add_polygon
