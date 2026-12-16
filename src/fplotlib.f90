@@ -6660,6 +6660,7 @@ contains
         ! Arguments checked as tools/gen_arg_checks.py tables them.
         call check_size_arg("add_polygon", "lw", lw)
         call check_unit_arg("add_polygon", "alpha", alpha)
+
         no_face = present(facecolor) .and. lower(trim(facecolor)) == "none"
 
         call ensure_fig()
