@@ -22,6 +22,11 @@ name = "demo"
 source-dir = "examples"
 main = "demo.f90"
 
+[[example]]
+name = "plot_streamplot"
+source-dir = "docs/gallery/images_contours_and_fields"
+main = "plot_streamplot.f90"
+
 [[executable]]
 name = "typeset"
 source-dir = "app"
@@ -36,3 +41,8 @@ main = "test_plots.f90"
 name = "test_external_font"
 source-dir = "tests"
 main = "test_external_font.f90"
+
+[[test]]
+name = "test_streamplot"
+source-dir = "tests"
+main = "test_streamplot.f90"

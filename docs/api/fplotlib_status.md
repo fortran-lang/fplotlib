@@ -43,6 +43,17 @@ fplotlib's own use, and `fplotlib` does not export it.
 
 ## Limits
 
+`streamplot` accepts a scalar `density` or the two-axis `density_xy` pair,
+fixed line `color` and `lw` or grid-shaped `color_field` and `lw_field`,
+`start_points` shaped `(2, n)`, `num_arrows`, `broken_streamlines`,
+integration step/error scales, and `max_stream_points` as a cap on the
+stored points of one integration direction. The `x` and `y` coordinates must
+be finite, strictly increasing, and evenly spaced within floating-point
+roundoff, capped at 1% of a grid step. Very low positive
+densities use at least two mask cells per axis. A mapped `color_field` uses
+`cmap` and makes the plot available to `colorbar`; `arrowsize` scales the
+arrowheads independently of line width.
+
 Some arguments have upper bounds that matplotlib doesn't have. Past
 them, the arrays, the canvas or the work would not fit, or a value could
 no longer be written. Going past one is a broken precondition, and stops:
@@ -56,7 +67,9 @@ no longer be written. Going past one is a broken precondition, and stops:
 | A count: `bins`, `ncol`, `nbins`, `markevery`, `nrows`, ... | 1 to 1000000 |
 | The side of a 2D grid: `hexbin` `gridsize`, `hist2d` `bins` | 1 to 1000 |
 | `tick_format` `decimals` | 0 to 17 |
-| `streamplot` `density` | at most 10 |
+| `streamplot` `density`, `density_xy` | positive and at most 10 |
+| `streamplot` `num_arrows` | 0 to 1000000; total arrows per call at most 1000000 |
+| `streamplot` `max_stream_points` | 2 to 20000; a longer line stops there |
 | `subplots_adjust` fractions, `colorbar` `fraction`, `pad`, `shrink` | at most 1000 in size |
 | `colorbar` `aspect` | 0.001 to 1000 |
 | symlog `linthresh` (`set_xscale`, `set_yscale`, `imshow`, `pcolormesh`) | 1e-300 to 1e300 |
