@@ -6242,6 +6242,7 @@ contains
         call check_finite_args("contour", "extent", extent)
         call check_finite_args("contour", "xlim", xlim)
         call check_finite_args("contour", "ylim", ylim)
+        call check_size_arg("contour", "linewidths", linewidths)
 
         call add_contour(z, levels, cmap, extent, .false., &
                          colors=colors, linewidths=linewidths, linestyles=linestyles)
