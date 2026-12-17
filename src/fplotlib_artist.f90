@@ -1045,8 +1045,12 @@ contains
         p%stroke_rgb = p%fill_rgb
         if (present(face)) then
             if (len_trim(face) > 0) then
-                p%filled = .true.
-                p%fill_rgb = hex_rgb(face)
+                if (lower(trim(face)) == "none") then
+                    p%filled = .false.
+                else
+                    p%filled = .true.
+                    p%fill_rgb = hex_rgb(face)
+                end if
             end if
         end if
         if (present(edge)) then

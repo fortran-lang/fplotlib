@@ -15,7 +15,7 @@ module fplotlib_cmap
 
     public :: CMAP_VIRIDIS, CMAP_PLASMA, CMAP_INFERNO, CMAP_MAGMA
     public :: CMAP_GRAY, CMAP_COOLWARM, CMAP_REVERSED, CMAP_QUAL
-    public :: cmap_from_str, cmap_color, cmap_rgb, cmap_name
+    public :: cmap_from_str, cmap_is_valid, cmap_color, cmap_rgb, cmap_name
 
     integer, parameter, public :: CMAP_N_ANCHOR = 65
     integer, parameter, public :: CMAP_COUNT = 85
@@ -1510,15 +1510,24 @@ module fplotlib_cmap
     ! picks the entry at int(t*N) and never blends two of them, so they
     ! live in a table of their own rather than among the 65-anchor ramps.
     ! ------------------------------------------------------------------
-    integer, parameter :: CMAP_QUAL_COUNT = 3
+    integer, parameter :: CMAP_QUAL_COUNT = 12
     character(len=13), parameter :: QNAMES(CMAP_QUAL_COUNT) = [ &
         "tab10        ", &
         "tab20        ", &
-        "Set1         "]
-    integer, parameter :: QSIZE(CMAP_QUAL_COUNT) = [10, 20, 9]
+        "Set1         ", &
+        "Pastel1      ", &
+        "Pastel2      ", &
+        "Paired       ", &
+        "Accent       ", &
+        "Dark2        ", &
+        "Set2         ", &
+        "Set3         ", &
+        "tab20b       ", &
+        "tab20c       "]
+    integer, parameter :: QSIZE(CMAP_QUAL_COUNT) = [10, 20, 9, 9, 8, 12, 8, 8, 8, 12, 20, 20]
     ! Where each map starts in QDATA, in colors.
-    integer, parameter :: QOFF(CMAP_QUAL_COUNT) = [0, 10, 30]
-    integer, parameter :: QDATA(3 * 39) = [ &
+    integer, parameter :: QOFF(CMAP_QUAL_COUNT) = [0, 10, 30, 39, 48, 56, 68, 76, 84, 92, 104, 124]
+    integer, parameter :: QDATA(3 * 144) = [ &
           31,  119,  180,  255,  127,   14,   44,  160,   44,  214,   39,   40, &
          148,  103,  189,  140,   86,   75,  227,  119,  194,  127,  127,  127, &
          188,  189,   34,   23,  190,  207,   31,  119,  180,  174,  199,  232, &
@@ -1528,8 +1537,71 @@ module fplotlib_cmap
          127,  127,  127,  199,  199,  199,  188,  189,   34,  219,  219,  141, &
           23,  190,  207,  158,  218,  229,  228,   26,   28,   55,  126,  184, &
           77,  175,   74,  152,   78,  163,  255,  127,    0,  255,  255,   51, &
-         166,   86,   40,  247,  129,  191,  153,  153,  153]
+         166,   86,   40,  247,  129,  191,  153,  153,  153, &
+         251,  180,  174,  179,  205,  227,  204,  235,  197, &
+         222,  203,  228,  254,  217,  166,  255,  255,  204, &
+         229,  216,  189,  253,  218,  236,  242,  242,  242, &
+         179,  226,  205,  253,  205,  172,  203,  213,  232, &
+         244,  202,  228,  230,  245,  201,  255,  242,  174, &
+         241,  226,  204,  204,  204,  204,  166,  206,  227, &
+          31,  120,  180,  178,  223,  138,   51,  160,   44, &
+         251,  154,  153,  227,   26,   28,  253,  191,  111, &
+         255,  127,    0,  202,  178,  214,  106,   61,  154, &
+         255,  255,  153,  177,   89,   40,  127,  201,  127, &
+         190,  174,  212,  253,  192,  134,  255,  255,  153, &
+          56,  108,  176,  240,    2,  127,  191,   91,   23, &
+         102,  102,  102,   27,  158,  119,  217,   95,    2, &
+         117,  112,  179,  231,   41,  138,  102,  166,   30, &
+         230,  171,    2,  166,  118,   29,  102,  102,  102, &
+         102,  194,  165,  252,  141,   98,  141,  160,  203, &
+         231,  138,  195,  166,  216,   84,  255,  217,   47, &
+         229,  196,  148,  179,  179,  179,  141,  211,  199, &
+         255,  255,  179,  190,  186,  218,  251,  128,  114, &
+         128,  177,  211,  253,  180,   98,  179,  222,  105, &
+         252,  205,  229,  217,  217,  217,  188,  128,  189, &
+         204,  235,  197,  255,  237,  111, &
+         31, 120, 180, 174, 199, 232, 255, 127, 14, 255, 187, 120, &
+         44, 160, 44, 152, 223, 138, 214, 39, 40, 255, 152, 150, &
+         148, 103, 189, 197, 176, 213, 140, 86, 75, 196, 156, 148, &
+         227, 119, 194, 247, 182, 210, 127, 127, 127, 199, 199, 199, &
+         188, 189, 34, 219, 219, 141, 23, 190, 207, 158, 218, 229, &
+         31, 119, 180, 174, 199, 232, 255, 127, 14, 255, 187, 120, &
+         44, 160, 44, 152, 223, 138, 214, 39, 40, 255, 152, 150, &
+         148, 103, 189, 197, 176, 213, 140, 86, 75, 196, 156, 148, &
+         227, 119, 194, 247, 182, 210, 127, 127, 127, 199, 199, 199, &
+         188, 189, 34, 219, 219, 141, 23, 190, 207, 158, 218, 229]
 contains
+
+    pure logical function cmap_is_valid(name) result(valid)
+        character(len=*), intent(in) :: name
+        character(len=32) :: c
+        integer :: i, n
+        logical :: rev
+
+        c = adjustl(name)
+        n = len_trim(c)
+        rev = .false.
+        if (n > 2) then
+            if (eq_ci(c(n - 1:n), "_r")) then
+                rev = .true.
+                n = n - 2
+            end if
+        end if
+        valid = .false.
+        do i = 1, CMAP_QUAL_COUNT
+            if (len_trim(QNAMES(i)) == n .and. eq_ci(c(1:n), QNAMES(i)(1:n))) then
+                valid = .true.
+                return
+            end if
+        end do
+        do i = 1, CMAP_COUNT
+            if (len_trim(NAMES(i)) == n .and. eq_ci(c(1:n), NAMES(i)(1:n))) then
+                valid = .true.
+                return
+            end if
+        end do
+        valid = eq_ci(c(1:n), "grey")
+    end function cmap_is_valid
 
     pure logical function eq_ci(a, b)
         character(len=*), intent(in) :: a, b

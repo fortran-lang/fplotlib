@@ -2,7 +2,7 @@
 module test_cmap
     use fplotlib
     use fplotlib_cmap, only: CMAP_COUNT, CMAP_VIRIDIS, CMAP_REVERSED, &
-                             cmap_from_str, cmap_name, cmap_rgb, cmap_color
+                             cmap_from_str, cmap_is_valid, cmap_name, cmap_rgb, cmap_color
     implicit none
     private
 
@@ -28,6 +28,23 @@ contains
         integer :: ix, iy
 
         nfail = 0
+
+        ! Qualitative maps used by matplotlib are present and resolve.
+        block
+            character(len=8), parameter :: QUAL_NAMES(9) = [ &
+                "Pastel1 ", "Pastel2 ", "Paired  ", "Accent  ", "Dark2   ", &
+                "Set2    ", "Set3    ", "tab20b  ", "tab20c  "]
+            do i = 1, size(QUAL_NAMES)
+                if (.not. cmap_is_valid(trim(QUAL_NAMES(i)))) then
+                    print *, "FAIL cmap_check: missing qualitative map ", trim(QUAL_NAMES(i))
+                    nfail = nfail + 1
+                end if
+            end do
+            if (cmap_is_valid("DefinitelyNotAColormap")) then
+                print *, "FAIL cmap_check: unknown colormap was accepted"
+                nfail = nfail + 1
+            end if
+        end block
 
         ! 1) All 36 Crameri colormaps exist, resolve case-insensitively,
         !    and support _r / _R reversed lookup with swapped endpoints.
