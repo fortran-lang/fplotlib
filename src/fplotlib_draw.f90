@@ -389,14 +389,19 @@ contains
         real(dp), intent(in) :: W, H
         real(dp) :: v, bx, by, bw, bh
         v = 0.0_dp
+        if (a%y_right) then
+            v = TICK_LEN + TICK_PAD + tick_label_width(a)
+            if (len_trim(a%ylabel) > 0) &
+                v = ylabel_out(a) + text_ascent(a%ylabel_size)
+        end if
         if (.not. a%cbar_on) return
         if (a%cbar_horiz) return
         call cbar_box(a, W, H, bx, by, bw, bh)
-        v = bx + bw - a%right * W + 7.0_dp
+        v = max(v, bx + bw - a%right * W + 7.0_dp)
         if (len_trim(a%cbar_label) > 0) then
-            v = v + 34.0_dp
+            v = max(v, bx + bw - a%right * W + 34.0_dp)
         else
-            v = v + 4.0_dp * a%ytick_size
+            v = max(v, bx + bw - a%right * W + 4.0_dp * a%ytick_size)
         end if
     end function decor_right
 
@@ -2521,32 +2526,38 @@ contains
             call format_tick_fixed(a%clev(k), dec, lbl, nl)
             call fix_minus(lbl, nl)
             halfw = 0.5_dp*str_width(lbl(1:nl), a%clab_size) + 3.0_dp
+            block
+                character(len=7) :: contour_color
+                contour_color = cmap_color(a%cont_cmap, t)
+                if (len_trim(a%cont_colors) > 0) &
+                    contour_color = resolve_color(trim(a%cont_colors))
+                if (len_trim(contour_color) == 0) contour_color = cmap_color(a%cont_cmap, t)
 
-            used(1:ns) = .false.
-            do
-                call chain_polyline(ex, ey, used, ns, tol, i, vx, vy, nv)
-                if (nv == 0) exit
-                do j = 1, nv
-                    lx(j) = map_x(vx(j), xmin, xmax, ax_l, ax_w, xsc)
-                    ly(j) = map_y(vy(j), ymin, ymax, ax_b, ax_h, ysc)
+                used(1:ns) = .false.
+                do
+                    call chain_polyline(ex, ey, used, ns, tol, i, vx, vy, nv)
+                    if (nv == 0) exit
+                    do j = 1, nv
+                        lx(j) = map_x(vx(j), xmin, xmax, ax_l, ax_w, xsc)
+                        ly(j) = map_y(vy(j), ymin, ymax, ax_b, ax_h, ysc)
+                    end do
+                    i0 = 0
+                    ! Every separate run of a level gets its own label, as
+                    ! matplotlib labels each of them.
+                    if (a%cont_labels) call label_window(lx, ly, nv, halfw, i0, i1, cx, cy, ang)
+                    if (i0 > 0) then
+                        call append_stroke_path(b, lx(1:i0), ly(1:i0), i0, &
+                                                contour_color, a%cont_linewidths, 1.0_dp, a%cont_linestyle)
+                        call append_stroke_path(b, lx(i1:nv), ly(i1:nv), nv - i1 + 1, &
+                                                contour_color, a%cont_linewidths, 1.0_dp, a%cont_linestyle)
+                        call append_text(b, cx, cy + text_mid(a%clab_size), lbl(1:nl), &
+                                         "middle", a%clab_size, contour_color, ang)
+                    else
+                        call append_stroke_path(b, lx(1:nv), ly(1:nv), nv, &
+                                                contour_color, a%cont_linewidths, 1.0_dp, a%cont_linestyle)
+                    end if
                 end do
-                i0 = 0
-                ! Every separate run of a level gets its own label, as
-                ! matplotlib labels each of them.
-                if (a%cont_labels) call label_window(lx, ly, nv, halfw, i0, i1, cx, cy, ang)
-                if (i0 > 0) then
-                    call append_stroke_path(b, lx(1:i0), ly(1:i0), i0, &
-                                            cmap_color(a%cont_cmap, t), 1.5_dp, 1.0_dp)
-                    call append_stroke_path(b, lx(i1:nv), ly(i1:nv), nv - i1 + 1, &
-                                            cmap_color(a%cont_cmap, t), 1.5_dp, 1.0_dp)
-                    call append_text(b, cx, cy + text_mid(a%clab_size), lbl(1:nl), &
-                                     "middle", a%clab_size, &
-                                     cmap_color(a%cont_cmap, t), ang)
-                else
-                    call append_stroke_path(b, lx(1:nv), ly(1:nv), nv, &
-                                            cmap_color(a%cont_cmap, t), 1.5_dp, 1.0_dp)
-                end if
-            end do
+            end block
         end do
     end subroutine append_contour_lines
 
@@ -4578,6 +4589,8 @@ contains
         integer :: n_leg, k, n_col, n_row, lc, lr
         real(dp) :: leg_x, leg_y, leg_w, leg_h, row_h, col_w, ttl_h, leg_x0, lbl_w
         character(len=16) :: leg_loc
+        type(axes_t) :: contour_axes
+        integer :: nc
         real(dp), allocatable :: lx(:), ly(:), mkx(:), mky(:)
         logical, allocatable :: lstart(:)
         integer, allocatable :: ord(:)
@@ -4694,8 +4707,26 @@ contains
             call set_clip(ax_l, ax_t, ax_w, ax_h)
             if (a%has_img) &
                 call append_image(b, a, xmin, xmax, ymin, ymax, ax_l, ax_w, ax_b, ax_h, xsc, ysc)
-            if (a%has_cont) &
-                call append_contour(b, a, xmin, xmax, ymin, ymax, ax_l, ax_w, ax_b, ax_h, xsc, ysc)
+            if (a%has_cont) then
+                if (a%n_contours > 0) then
+                    do nc = 1, a%n_contours
+                        contour_axes = a
+                        contour_axes%cz = a%contours(nc)%z
+                        contour_axes%clev = a%contours(nc)%levels
+                        contour_axes%cont_cmap = a%contours(nc)%cmap
+                        contour_axes%cont_ext = a%contours(nc)%extent
+                        contour_axes%cont_filled = a%contours(nc)%filled
+                        contour_axes%cont_colors = a%contours(nc)%colors
+                        contour_axes%cont_linestyle = a%contours(nc)%linestyle
+                        contour_axes%cont_linewidths = a%contours(nc)%linewidths
+                        call append_contour(b, contour_axes, xmin, xmax, ymin, ymax, &
+                                            ax_l, ax_w, ax_b, ax_h, xsc, ysc)
+                    end do
+                else
+                    call append_contour(b, a, xmin, xmax, ymin, ymax, &
+                                        ax_l, ax_w, ax_b, ax_h, xsc, ysc)
+                end if
+            end if
             call clear_clip()
         end if
 

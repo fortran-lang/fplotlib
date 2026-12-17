@@ -343,6 +343,17 @@ module fplotlib_state
         character(len=:), allocatable :: text
     end type textbox_t
 
+    type :: contour_set_t
+        logical :: filled = .false.
+        real(dp), allocatable :: z(:, :)
+        real(dp), allocatable :: levels(:)
+        integer :: cmap = CMAP_VIRIDIS
+        real(dp) :: extent(4) = [0.0_dp, 1.0_dp, 0.0_dp, 1.0_dp]
+        character(len=16) :: colors = ""
+        integer :: linestyle = LINE_SOLID
+        real(dp) :: linewidths = 1.5_dp
+    end type contour_set_t
+
     type :: axes_t
         integer :: n_series = 0
         type(series_t), allocatable :: series(:)
@@ -382,6 +393,8 @@ module fplotlib_state
         logical :: frame_off = .false.
         logical :: has_cont = .false.
         logical :: cont_filled = .false.
+        integer :: n_contours = 0
+        type(contour_set_t), allocatable :: contours(:)
         ! clabel: a level written into the line itself, the line broken to
         ! make room for it.
         logical :: cont_labels = .false.
@@ -390,6 +403,9 @@ module fplotlib_state
         real(dp), allocatable :: clev(:)
         integer :: cont_cmap = CMAP_VIRIDIS
         real(dp) :: cont_ext(4) = [0.0_dp, 1.0_dp, 0.0_dp, 1.0_dp]
+        character(len=16) :: cont_colors = ""
+        integer :: cont_linestyle = LINE_SOLID
+        real(dp) :: cont_linewidths = 1.5_dp
         ! A contour set autoscales tight, so the data fills the frame.
         logical :: tight_lim = .false.
         logical :: has_img = .false.

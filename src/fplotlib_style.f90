@@ -38,11 +38,26 @@ module fplotlib_style
     public :: default_markersize
     public :: utf8_next, utf8_char
     public :: lower
+    public :: linestyle_from_str
 
     real(dp), parameter :: default_linewidth = 1.5_dp
     real(dp), parameter :: default_markersize = 6.0_dp
 
 contains
+
+    ! matplotlib's line styles, by symbol or by name.
+    pure function linestyle_from_str(s) result(ls)
+        character(len=*), intent(in) :: s
+        integer :: ls
+        select case (trim(adjustl(s)))
+        case ("-", "solid"); ls = LINE_SOLID
+        case ("--", "dashed"); ls = LINE_DASHED
+        case (":", "dotted"); ls = LINE_DOTTED
+        case ("-.", "dashdot"); ls = LINE_DASHDOT
+        case ("None", "none", ""); ls = LINE_NONE
+        case default; ls = LINE_SOLID
+        end select
+    end function linestyle_from_str
 
     ! ------------------------------------------------------------------
     ! Text is UTF-8. Everything a plot says in Latin-1 is one byte and

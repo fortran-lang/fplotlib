@@ -4019,12 +4019,12 @@ contains
     ! equivalents. Fortran cannot overload one dummy as scalar-or-array, so
     ! they are separate keywords rather than matplotlib's single s= and c=.
     subroutine scatter(x, y, s, c, marker, label, alpha, sizes, cvals, cmap, vmin, vmax, &
-                       edgecolors, linewidths, &
+                       edgecolors, facecolors, linewidths, &
                        title, xlabel, ylabel, xlim, ylim, grid, legend, savefig, show)
         real(dp), intent(in) :: x(:), y(:)
         real(dp), intent(in), optional :: s, alpha, vmin, vmax, linewidths
         real(dp), intent(in), optional :: sizes(:), cvals(:), xlim(2), ylim(2)
-        character(len=*), intent(in), optional :: c, marker, label, cmap, edgecolors
+        character(len=*), intent(in), optional :: c, marker, label, cmap, edgecolors, facecolors
         character(len=*), intent(in), optional :: title, xlabel, ylabel, savefig
         logical, intent(in), optional :: grid, legend, show
         integer :: is, n, k, id
@@ -4055,6 +4055,15 @@ contains
             ! so an edge only appears once one is asked for.
             if (present(edgecolors)) &
                 ax(cur_i)%series(is)%mec = resolve_color(edgecolors)
+            if (present(facecolors)) then
+                if (lower(trim(facecolors)) == "none") then
+                    ax(cur_i)%series(is)%mfc = "none"
+                else
+                    ax(cur_i)%series(is)%mfc = resolve_color(facecolors)
+                end if
+            else if (present(c)) then
+                if (lower(trim(c)) == "none") ax(cur_i)%series(is)%mfc = "none"
+            end if
             if (present(linewidths)) ax(cur_i)%series(is)%mew = max(linewidths, 0.0_dp)
 
             ! matplotlib's s is an area in points squared.
@@ -4069,7 +4078,7 @@ contains
 
             if (present(cvals)) then
                 id = CMAP_VIRIDIS
-                if (present(cmap)) id = cmap_from_str(cmap)
+                if (present(cmap)) id = checked_cmap(cmap, "scatter")
                 lo = minval(cvals)
                 hi = maxval(cvals)
                 if (present(vmin)) lo = vmin
@@ -4312,7 +4321,7 @@ contains
         ax(cur_i)%has_cmap_src = .true.
 
         ax(cur_i)%img_cmap = CMAP_VIRIDIS
-        if (present(cmap)) ax(cur_i)%img_cmap = cmap_from_str(cmap)
+        if (present(cmap)) ax(cur_i)%img_cmap = checked_cmap(cmap, "imshow")
 
         ax(cur_i)%img_bilinear = .false.
         if (present(interpolation)) &
@@ -4763,7 +4772,7 @@ contains
             end if
         end if
         cm = CMAP_VIRIDIS
-        if (present(cmap)) cm = cmap_from_str(cmap)
+        if (present(cmap)) cm = checked_cmap(cmap, "streamplot")
         if (map_color) then
             lo = minval(color_field, mask=ieee_is_finite(color_field))
             hi = maxval(color_field, mask=ieee_is_finite(color_field))
@@ -5427,7 +5436,7 @@ contains
         if (wide_y) hy = 2.0_dp*hy
 
         ax(cur_i)%img_cmap = CMAP_VIRIDIS
-        if (present(cmap)) ax(cur_i)%img_cmap = cmap_from_str(cmap)
+        if (present(cmap)) ax(cur_i)%img_cmap = checked_cmap(cmap, "hexbin")
         ax(cur_i)%img_vmin = real(mc, dp)
         ax(cur_i)%img_vmax = cmax
         ax(cur_i)%has_cmap_src = .true.
@@ -5548,7 +5557,7 @@ contains
         call cell_edges(y, nr, ax(cur_i)%mesh_y)
 
         ax(cur_i)%img_cmap = CMAP_VIRIDIS
-        if (present(cmap)) ax(cur_i)%img_cmap = cmap_from_str(cmap)
+        if (present(cmap)) ax(cur_i)%img_cmap = checked_cmap(cmap, "pcolormesh")
         ax(cur_i)%img_norm = NORM_LINEAR
         if (present(norm)) ax(cur_i)%img_norm = norm_from_str(norm)
         call norm_params(vcenter, gamma, linthresh)
@@ -5753,7 +5762,7 @@ contains
             ax(cur_i)%series(is)%color = cycle_color(ax(cur_i)%color_cycle)
             ax(cur_i)%color_cycle = ax(cur_i)%color_cycle + 1
         end if
-        if (present(cmap)) ax(cur_i)%series(is)%scmap = cmap_from_str(cmap)
+        if (present(cmap)) ax(cur_i)%series(is)%scmap = checked_cmap(cmap, "plot_surface")
         if (present(alpha)) ax(cur_i)%series(is)%alpha = alpha
     end subroutine plot_surface
 
@@ -5790,7 +5799,7 @@ contains
             ax(cur_i)%series(is)%color = cycle_color(ax(cur_i)%color_cycle)
             ax(cur_i)%color_cycle = ax(cur_i)%color_cycle + 1
         end if
-        if (present(cmap)) ax(cur_i)%series(is)%scmap = cmap_from_str(cmap)
+        if (present(cmap)) ax(cur_i)%series(is)%scmap = checked_cmap(cmap, "plot_trisurf")
         if (present(alpha)) ax(cur_i)%series(is)%alpha = alpha
     end subroutine plot_trisurf
 
@@ -5934,7 +5943,7 @@ contains
         if (nr < 2 .or. nc < 2) return
         if (size(x) < nc .or. size(y) < nr) return
         cm = CMAP_VIRIDIS
-        if (present(cmap)) cm = cmap_from_str(cmap)
+        if (present(cmap)) cm = checked_cmap(cmap, "contour3d")
         if (present(levels)) then
             allocate (lev(size(levels)))
             lev = levels
@@ -6078,7 +6087,7 @@ contains
         call delaunay(x, y, tri, nt)
         if (nt < 1) return
         cm = CMAP_VIRIDIS
-        if (present(cmap)) cm = cmap_from_str(cmap)
+        if (present(cmap)) cm = checked_cmap(cmap, "tripcolor")
         ! Flat shading colours a triangle by the mean of its corners, and
         ! it is those means, not the values themselves, that the colours
         ! and the colorbar are scaled to.
@@ -6153,7 +6162,7 @@ contains
         call delaunay(x, y, tri, nt)
         if (nt < 1) return
         cm = CMAP_VIRIDIS
-        if (present(cmap)) cm = cmap_from_str(cmap)
+        if (present(cmap)) cm = checked_cmap(cmap, trim(merge("tricontourf", "tricontour ", filled)))
         if (present(levels)) then
             allocate (lev(size(levels)))
             lev = levels
@@ -6215,20 +6224,24 @@ contains
     end subroutine add_tricontour
 
     subroutine contour(z, levels, cmap, extent, &
-                       title, xlabel, ylabel, xlim, ylim, grid, legend, savefig, show)
+                       title, xlabel, ylabel, xlim, ylim, grid, legend, savefig, show, &
+                       colors, linewidths, linestyles)
         real(dp), intent(in) :: z(:, :)
         real(dp), intent(in), optional :: levels(:), extent(4), xlim(2), ylim(2)
-        character(len=*), intent(in), optional :: cmap
+        character(len=*), intent(in), optional :: cmap, colors, linestyles
         character(len=*), intent(in), optional :: title, xlabel, ylabel, savefig
         logical, intent(in), optional :: grid, legend, show
+        real(dp), intent(in), optional :: linewidths
 
         ! Arguments checked as tools/gen_arg_checks.py tables them.
         call check_finite_args("contour", "levels", levels)
         call check_finite_args("contour", "extent", extent)
         call check_finite_args("contour", "xlim", xlim)
         call check_finite_args("contour", "ylim", ylim)
+        call check_size_arg("contour", "linewidths", linewidths)
 
-        call add_contour(z, levels, cmap, extent, .false.)
+        call add_contour(z, levels, cmap, extent, .false., &
+                         colors=colors, linewidths=linewidths, linestyles=linestyles)
         call apply_plot_extras(title, xlabel, ylabel, xlim, ylim, grid, legend, &
                                savefig, show)
     end subroutine contour
@@ -6268,18 +6281,34 @@ contains
 
     ! z is indexed (row, column) with row 1 at the bottom, which is how
     ! matplotlib orients a contour set: unlike imshow, the y axis ascends.
-    subroutine add_contour(z, levels, cmap, extent, filled)
+    subroutine add_contour(z, levels, cmap, extent, filled, colors, linewidths, linestyles)
         real(dp), intent(in) :: z(:, :)
         real(dp), intent(in), optional :: levels(:), extent(4)
-        character(len=*), intent(in), optional :: cmap
+        character(len=*), intent(in), optional :: cmap, colors, linestyles
         logical, intent(in) :: filled
-        integer :: nr, nc, nt
+        real(dp), intent(in), optional :: linewidths
+        integer :: nr, nc, nt, n
         real(dp) :: t(MAX_TICKS)
+        type(contour_set_t), allocatable :: old(:)
 
         call ensure_fig()
         nr = size(z, 1)
         nc = size(z, 2)
         if (nr < 2 .or. nc < 2) return
+
+        n = ax(cur_i)%n_contours
+        if (n == 0) then
+            allocate (ax(cur_i)%contours(1))
+        else
+            call move_alloc(ax(cur_i)%contours, old)
+            allocate (ax(cur_i)%contours(n + 1))
+            ax(cur_i)%contours(1:n) = old
+        end if
+        n = n + 1
+        ax(cur_i)%n_contours = n
+        ax(cur_i)%contours(n)%filled = filled
+        allocate (ax(cur_i)%contours(n)%z(nr, nc))
+        ax(cur_i)%contours(n)%z = z
 
         if (allocated(ax(cur_i)%cz)) deallocate (ax(cur_i)%cz)
         allocate (ax(cur_i)%cz(nr, nc))
@@ -6288,7 +6317,8 @@ contains
         ax(cur_i)%cont_filled = filled
 
         ax(cur_i)%cont_cmap = CMAP_VIRIDIS
-        if (present(cmap)) ax(cur_i)%cont_cmap = cmap_from_str(cmap)
+        if (present(cmap)) ax(cur_i)%cont_cmap = checked_cmap(cmap, trim(merge("contourf", "contour ", filled)))
+        ax(cur_i)%contours(n)%cmap = ax(cur_i)%cont_cmap
 
         if (allocated(ax(cur_i)%clev)) deallocate (ax(cur_i)%clev)
         if (present(levels)) then
@@ -6300,12 +6330,23 @@ contains
             allocate (ax(cur_i)%clev(nt))
             ax(cur_i)%clev = t(1:nt)
         end if
+        allocate (ax(cur_i)%contours(n)%levels(size(ax(cur_i)%clev)))
+        ax(cur_i)%contours(n)%levels = ax(cur_i)%clev
+        if (present(colors)) ax(cur_i)%contours(n)%colors = adjustl(colors)
+        if (present(linewidths)) &
+            ax(cur_i)%contours(n)%linewidths = max(linewidths, 0.0_dp)
+        if (present(linestyles)) &
+            ax(cur_i)%contours(n)%linestyle = linestyle_from_str(linestyles)
+        ax(cur_i)%cont_colors = ax(cur_i)%contours(n)%colors
+        ax(cur_i)%cont_linestyle = ax(cur_i)%contours(n)%linestyle
+        ax(cur_i)%cont_linewidths = ax(cur_i)%contours(n)%linewidths
 
         if (present(extent)) then
             ax(cur_i)%cont_ext = extent
         else
             ax(cur_i)%cont_ext = [0.0_dp, real(nc - 1, dp), 0.0_dp, real(nr - 1, dp)]
         end if
+        ax(cur_i)%contours(n)%extent = ax(cur_i)%cont_ext
 
         ax(cur_i)%has_cmap_src = .true.
         ax(cur_i)%img_cmap = ax(cur_i)%cont_cmap
@@ -6959,7 +7000,7 @@ contains
                     resolve_color(colors(mod(i - 1, size(colors)) + 1))
             else if (present(cmap)) then
                 ax(cur_i)%series(is)%pcolor(i) = &
-                    cmap_color(cmap_from_str(cmap), real(i - 1, dp) / real(max(n - 1, 1), dp))
+                    cmap_color(checked_cmap(cmap, "pie"), real(i - 1, dp) / real(max(n - 1, 1), dp))
             else
                 ax(cur_i)%series(is)%pcolor(i) = cycle_color(i - 1)
             end if
@@ -8476,19 +8517,6 @@ contains
         end if
     end subroutine add_span
 
-    pure function linestyle_from_str(s) result(ls)
-        character(len=*), intent(in) :: s
-        integer :: ls
-        select case (trim(s))
-        case ("-"); ls = LINE_SOLID
-        case ("--"); ls = LINE_DASHED
-        case (":"); ls = LINE_DOTTED
-        case ("-."); ls = LINE_DASHDOT
-        case ("None", "none", ""); ls = LINE_NONE
-        case default; ls = LINE_SOLID
-        end select
-    end function linestyle_from_str
-
     ! One number out of a matplotlib style string, as in "arc3,rad=0.3"
     ! or "round,pad=0.5". The default comes back when the key is absent.
     function style_number(spec, key, dflt) result(v)
@@ -9464,5 +9492,15 @@ contains
         print *, "fplotlib: wrote fplotlib_show.svg"
         print *, "fplotlib: for Jupyter use display_data('image/svg+xml', render_svg())"
     end subroutine show
+
+    ! A colormap by name, as matplotlib takes one: an unknown name is an
+    ! error rather than a silent fall back to viridis.
+    function checked_cmap(name, caller) result(id)
+        character(len=*), intent(in) :: name, caller
+        integer :: id
+        if (.not. cmap_is_valid(name)) &
+            call contract_error(caller//": unknown colormap '"//trim(name)//"'")
+        id = cmap_from_str(name)
+    end function checked_cmap
 
 end module fplotlib

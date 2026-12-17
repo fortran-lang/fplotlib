@@ -2,7 +2,8 @@
 module test_cmap
     use fplotlib
     use fplotlib_cmap, only: CMAP_COUNT, CMAP_VIRIDIS, CMAP_REVERSED, &
-                             cmap_from_str, cmap_name, cmap_rgb, cmap_color
+                             cmap_from_str, cmap_is_valid, cmap_name, cmap_rgb, cmap_color
+    use fplotlib_style, only: lower
     implicit none
     private
 
@@ -28,6 +29,63 @@ contains
         integer :: ix, iy
 
         nfail = 0
+
+        ! Qualitative maps used by matplotlib are present and resolve.
+        block
+            character(len=8), parameter :: QUAL_NAMES(9) = [ &
+                "Pastel1 ", "Pastel2 ", "Paired  ", "Accent  ", "Dark2   ", &
+                "Set2    ", "Set3    ", "tab20b  ", "tab20c  "]
+            do i = 1, size(QUAL_NAMES)
+                if (.not. cmap_is_valid(trim(QUAL_NAMES(i)))) then
+                    print *, "FAIL cmap_check: missing qualitative map ", trim(QUAL_NAMES(i))
+                    nfail = nfail + 1
+                end if
+            end do
+            if (cmap_is_valid("DefinitelyNotAColormap")) then
+                print *, "FAIL cmap_check: unknown colormap was accepted"
+                nfail = nfail + 1
+            end if
+        end block
+
+        ! tab20b and tab20c have their own colors, not tab20's: first and
+        ! last entries against matplotlib.
+        block
+            character(len=7), parameter :: NAMES2(2) = ["tab20b ", "tab20c "]
+            character(len=7), parameter :: FIRST(2) = ["#393b79", "#3182bd"]
+            character(len=7), parameter :: LAST(2) = ["#de9ed6", "#d9d9d9"]
+            do i = 1, 2
+                id = cmap_from_str(trim(NAMES2(i)))
+                if (lower(cmap_color(id, 0.0_dp)) /= FIRST(i) .or. &
+                    lower(cmap_color(id, 1.0_dp)) /= LAST(i)) then
+                    print *, "FAIL cmap_check: wrong colors for ", trim(NAMES2(i)), ": ", &
+                        cmap_color(id, 0.0_dp), " ", cmap_color(id, 1.0_dp)
+                    nfail = nfail + 1
+                end if
+            end do
+        end block
+
+        ! A contour line style reaches the drawing: dashed lines are dashed.
+        block
+            real(dp) :: zc(20, 20)
+            integer :: p, q
+            do q = 1, 20
+                do p = 1, 20
+                    zc(p, q) = real((p - 10)**2 + (q - 10)**2, dp)
+                end do
+            end do
+            call clf()
+            call figure(figsize=[4.0_dp, 3.0_dp])
+            call contour(zc, levels=[20.0_dp, 50.0_dp], colors="k")
+            svg1 = render_svg()
+            call clf()
+            call figure(figsize=[4.0_dp, 3.0_dp])
+            call contour(zc, levels=[20.0_dp, 50.0_dp], colors="k", linestyles="dashed")
+            svg2 = render_svg()
+            if (index(svg1, "stroke-dasharray") /= 0 .or. index(svg2, "stroke-dasharray") == 0) then
+                print *, "FAIL cmap_check: contour linestyles not drawn"
+                nfail = nfail + 1
+            end if
+        end block
 
         ! 1) All 36 Crameri colormaps exist, resolve case-insensitively,
         !    and support _r / _R reversed lookup with swapped endpoints.
