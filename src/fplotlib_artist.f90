@@ -856,15 +856,16 @@ contains
         end do
     end subroutine image_groups
 
-    subroutine append_stroke_path(b, px, py, np, color, lw, alpha)
+    subroutine append_stroke_path(b, px, py, np, color, lw, alpha, ls)
         class(renderer_t), intent(inout) :: b
         real(dp), intent(in) :: px(:), py(:)
         integer, intent(in) :: np
         character(len=*), intent(in) :: color
         real(dp), intent(in) :: lw, alpha
+        integer, intent(in), optional :: ls
         if (np < 2) return
         call put_path(b, px(1:np), py(1:np), line_verbs(np), np, &
-                         pen(color, lw, alpha))
+                         pen(color, lw, alpha, ls))
     end subroutine append_stroke_path
 
     ! A filled closed polygon, used by the shaped markers and by fill_between.

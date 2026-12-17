@@ -2547,14 +2547,14 @@ contains
                     if (a%cont_labels) call label_window(lx, ly, nv, halfw, i0, i1, cx, cy, ang)
                     if (i0 > 0) then
                         call append_stroke_path(b, lx(1:i0), ly(1:i0), i0, &
-                                                contour_color, a%cont_linewidths, 1.0_dp)
+                                                contour_color, a%cont_linewidths, 1.0_dp, a%cont_linestyle)
                         call append_stroke_path(b, lx(i1:nv), ly(i1:nv), nv - i1 + 1, &
-                                                contour_color, a%cont_linewidths, 1.0_dp)
+                                                contour_color, a%cont_linewidths, 1.0_dp, a%cont_linestyle)
                         call append_text(b, cx, cy + text_mid(a%clab_size), lbl(1:nl), &
                                          "middle", a%clab_size, contour_color, ang)
                     else
                         call append_stroke_path(b, lx(1:nv), ly(1:nv), nv, &
-                                                contour_color, a%cont_linewidths, 1.0_dp)
+                                                contour_color, a%cont_linewidths, 1.0_dp, a%cont_linestyle)
                     end if
                 end do
             end block
@@ -4717,7 +4717,7 @@ contains
                         contour_axes%cont_ext = a%contours(nc)%extent
                         contour_axes%cont_filled = a%contours(nc)%filled
                         contour_axes%cont_colors = a%contours(nc)%colors
-                        contour_axes%cont_linestyles = a%contours(nc)%linestyles
+                        contour_axes%cont_linestyle = a%contours(nc)%linestyle
                         contour_axes%cont_linewidths = a%contours(nc)%linewidths
                         call append_contour(b, contour_axes, xmin, xmax, ymin, ymax, &
                                             ax_l, ax_w, ax_b, ax_h, xsc, ysc)

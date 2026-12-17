@@ -4078,11 +4078,7 @@ contains
 
             if (present(cvals)) then
                 id = CMAP_VIRIDIS
-                if (present(cmap)) then
-                    if (.not. cmap_is_valid(cmap)) &
-                        call contract_error("scatter: unknown colormap '"//trim(cmap)//"'")
-                    id = cmap_from_str(cmap)
-                end if
+                if (present(cmap)) id = checked_cmap(cmap, "scatter")
                 lo = minval(cvals)
                 hi = maxval(cvals)
                 if (present(vmin)) lo = vmin
@@ -4325,7 +4321,7 @@ contains
         ax(cur_i)%has_cmap_src = .true.
 
         ax(cur_i)%img_cmap = CMAP_VIRIDIS
-        if (present(cmap)) ax(cur_i)%img_cmap = cmap_from_str(cmap)
+        if (present(cmap)) ax(cur_i)%img_cmap = checked_cmap(cmap, "imshow")
 
         ax(cur_i)%img_bilinear = .false.
         if (present(interpolation)) &
@@ -4776,7 +4772,7 @@ contains
             end if
         end if
         cm = CMAP_VIRIDIS
-        if (present(cmap)) cm = cmap_from_str(cmap)
+        if (present(cmap)) cm = checked_cmap(cmap, "streamplot")
         if (map_color) then
             lo = minval(color_field, mask=ieee_is_finite(color_field))
             hi = maxval(color_field, mask=ieee_is_finite(color_field))
@@ -5440,7 +5436,7 @@ contains
         if (wide_y) hy = 2.0_dp*hy
 
         ax(cur_i)%img_cmap = CMAP_VIRIDIS
-        if (present(cmap)) ax(cur_i)%img_cmap = cmap_from_str(cmap)
+        if (present(cmap)) ax(cur_i)%img_cmap = checked_cmap(cmap, "hexbin")
         ax(cur_i)%img_vmin = real(mc, dp)
         ax(cur_i)%img_vmax = cmax
         ax(cur_i)%has_cmap_src = .true.
@@ -5561,7 +5557,7 @@ contains
         call cell_edges(y, nr, ax(cur_i)%mesh_y)
 
         ax(cur_i)%img_cmap = CMAP_VIRIDIS
-        if (present(cmap)) ax(cur_i)%img_cmap = cmap_from_str(cmap)
+        if (present(cmap)) ax(cur_i)%img_cmap = checked_cmap(cmap, "pcolormesh")
         ax(cur_i)%img_norm = NORM_LINEAR
         if (present(norm)) ax(cur_i)%img_norm = norm_from_str(norm)
         call norm_params(vcenter, gamma, linthresh)
@@ -5766,7 +5762,7 @@ contains
             ax(cur_i)%series(is)%color = cycle_color(ax(cur_i)%color_cycle)
             ax(cur_i)%color_cycle = ax(cur_i)%color_cycle + 1
         end if
-        if (present(cmap)) ax(cur_i)%series(is)%scmap = cmap_from_str(cmap)
+        if (present(cmap)) ax(cur_i)%series(is)%scmap = checked_cmap(cmap, "plot_surface")
         if (present(alpha)) ax(cur_i)%series(is)%alpha = alpha
     end subroutine plot_surface
 
@@ -5803,7 +5799,7 @@ contains
             ax(cur_i)%series(is)%color = cycle_color(ax(cur_i)%color_cycle)
             ax(cur_i)%color_cycle = ax(cur_i)%color_cycle + 1
         end if
-        if (present(cmap)) ax(cur_i)%series(is)%scmap = cmap_from_str(cmap)
+        if (present(cmap)) ax(cur_i)%series(is)%scmap = checked_cmap(cmap, "plot_trisurf")
         if (present(alpha)) ax(cur_i)%series(is)%alpha = alpha
     end subroutine plot_trisurf
 
@@ -5947,7 +5943,7 @@ contains
         if (nr < 2 .or. nc < 2) return
         if (size(x) < nc .or. size(y) < nr) return
         cm = CMAP_VIRIDIS
-        if (present(cmap)) cm = cmap_from_str(cmap)
+        if (present(cmap)) cm = checked_cmap(cmap, "contour3d")
         if (present(levels)) then
             allocate (lev(size(levels)))
             lev = levels
@@ -6091,7 +6087,7 @@ contains
         call delaunay(x, y, tri, nt)
         if (nt < 1) return
         cm = CMAP_VIRIDIS
-        if (present(cmap)) cm = cmap_from_str(cmap)
+        if (present(cmap)) cm = checked_cmap(cmap, "tripcolor")
         ! Flat shading colours a triangle by the mean of its corners, and
         ! it is those means, not the values themselves, that the colours
         ! and the colorbar are scaled to.
@@ -6166,7 +6162,7 @@ contains
         call delaunay(x, y, tri, nt)
         if (nt < 1) return
         cm = CMAP_VIRIDIS
-        if (present(cmap)) cm = cmap_from_str(cmap)
+        if (present(cmap)) cm = checked_cmap(cmap, trim(merge("tricontourf", "tricontour ", filled)))
         if (present(levels)) then
             allocate (lev(size(levels)))
             lev = levels
@@ -6321,11 +6317,7 @@ contains
         ax(cur_i)%cont_filled = filled
 
         ax(cur_i)%cont_cmap = CMAP_VIRIDIS
-        if (present(cmap)) then
-            if (.not. cmap_is_valid(cmap)) &
-                call contract_error("contour: unknown colormap '"//trim(cmap)//"'")
-            ax(cur_i)%cont_cmap = cmap_from_str(cmap)
-        end if
+        if (present(cmap)) ax(cur_i)%cont_cmap = checked_cmap(cmap, trim(merge("contourf", "contour ", filled)))
         ax(cur_i)%contours(n)%cmap = ax(cur_i)%cont_cmap
 
         if (allocated(ax(cur_i)%clev)) deallocate (ax(cur_i)%clev)
@@ -6344,9 +6336,9 @@ contains
         if (present(linewidths)) &
             ax(cur_i)%contours(n)%linewidths = max(linewidths, 0.0_dp)
         if (present(linestyles)) &
-            ax(cur_i)%contours(n)%linestyles = adjustl(linestyles)
+            ax(cur_i)%contours(n)%linestyle = linestyle_from_str(linestyles)
         ax(cur_i)%cont_colors = ax(cur_i)%contours(n)%colors
-        ax(cur_i)%cont_linestyles = ax(cur_i)%contours(n)%linestyles
+        ax(cur_i)%cont_linestyle = ax(cur_i)%contours(n)%linestyle
         ax(cur_i)%cont_linewidths = ax(cur_i)%contours(n)%linewidths
 
         if (present(extent)) then
@@ -7008,7 +7000,7 @@ contains
                     resolve_color(colors(mod(i - 1, size(colors)) + 1))
             else if (present(cmap)) then
                 ax(cur_i)%series(is)%pcolor(i) = &
-                    cmap_color(cmap_from_str(cmap), real(i - 1, dp) / real(max(n - 1, 1), dp))
+                    cmap_color(checked_cmap(cmap, "pie"), real(i - 1, dp) / real(max(n - 1, 1), dp))
             else
                 ax(cur_i)%series(is)%pcolor(i) = cycle_color(i - 1)
             end if
@@ -8525,19 +8517,6 @@ contains
         end if
     end subroutine add_span
 
-    pure function linestyle_from_str(s) result(ls)
-        character(len=*), intent(in) :: s
-        integer :: ls
-        select case (trim(s))
-        case ("-"); ls = LINE_SOLID
-        case ("--"); ls = LINE_DASHED
-        case (":"); ls = LINE_DOTTED
-        case ("-."); ls = LINE_DASHDOT
-        case ("None", "none", ""); ls = LINE_NONE
-        case default; ls = LINE_SOLID
-        end select
-    end function linestyle_from_str
-
     ! One number out of a matplotlib style string, as in "arc3,rad=0.3"
     ! or "round,pad=0.5". The default comes back when the key is absent.
     function style_number(spec, key, dflt) result(v)
@@ -9513,5 +9492,15 @@ contains
         print *, "fplotlib: wrote fplotlib_show.svg"
         print *, "fplotlib: for Jupyter use display_data('image/svg+xml', render_svg())"
     end subroutine show
+
+    ! A colormap by name, as matplotlib takes one: an unknown name is an
+    ! error rather than a silent fall back to viridis.
+    function checked_cmap(name, caller) result(id)
+        character(len=*), intent(in) :: name, caller
+        integer :: id
+        if (.not. cmap_is_valid(name)) &
+            call contract_error(caller//": unknown colormap '"//trim(name)//"'")
+        id = cmap_from_str(name)
+    end function checked_cmap
 
 end module fplotlib

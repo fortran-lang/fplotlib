@@ -350,7 +350,7 @@ module fplotlib_state
         integer :: cmap = CMAP_VIRIDIS
         real(dp) :: extent(4) = [0.0_dp, 1.0_dp, 0.0_dp, 1.0_dp]
         character(len=16) :: colors = ""
-        character(len=16) :: linestyles = "solid"
+        integer :: linestyle = LINE_SOLID
         real(dp) :: linewidths = 1.5_dp
     end type contour_set_t
 
@@ -404,7 +404,7 @@ module fplotlib_state
         integer :: cont_cmap = CMAP_VIRIDIS
         real(dp) :: cont_ext(4) = [0.0_dp, 1.0_dp, 0.0_dp, 1.0_dp]
         character(len=16) :: cont_colors = ""
-        character(len=16) :: cont_linestyles = "solid"
+        integer :: cont_linestyle = LINE_SOLID
         real(dp) :: cont_linewidths = 1.5_dp
         ! A contour set autoscales tight, so the data fills the frame.
         logical :: tight_lim = .false.
