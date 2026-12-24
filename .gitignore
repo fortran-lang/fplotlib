@@ -15,6 +15,7 @@ tests/refs/
 demo.svg
 fplotlib_show.svg
 *.svg
+!docs/media/logo.svg
 
 # python
 __pycache__/
