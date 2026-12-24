@@ -86,8 +86,8 @@ fplotlib_gallery_dependencies = {"stdlib": '"*"'}
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#options-for-html-output
 
 html_theme = 'pydata_sphinx_theme'
-# html_static_path = ['_static']
-# html_logo = "_static/images/logo.png"
+html_static_path = ['media']
+html_logo = 'media/logo.svg'
 
 # Keep the top-left navbar title concise.
 html_title = f"{project} {release}"
