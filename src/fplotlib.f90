@@ -9349,9 +9349,10 @@ contains
     ! the figure as it stands to the reel.
     ! ------------------------------------------------------------------
 
-    subroutine add_frame(facecolor, dpi)
+    subroutine add_frame(facecolor, dpi, transparent)
         character(len=*), intent(in), optional :: facecolor
         real(dp), intent(in), optional :: dpi
+        logical, intent(in), optional :: transparent
         type(png_renderer_t) :: r
         real(dp) :: saved_dpi
         character(len=16) :: most
@@ -9367,7 +9368,7 @@ contains
         if (present(dpi)) fig_dpi = dpi
         r%keep_pixels = .true.
         call r%set_dpi(fig_dpi)
-        call render_figure(r, facecolor)
+        call render_figure(r, facecolor, transparent)
         fig_dpi = saved_dpi
 
         if (anim_n > 0) then
