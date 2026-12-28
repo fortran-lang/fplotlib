@@ -1,8 +1,8 @@
-! fplotlib_png — the PNG container: filtering, deflate and chunks.
+! fplotlib_png — PNG encoding and decoding: filtering, deflate and chunks.
 !
 ! Kept apart from the rasterizer because the two have nothing to say to each
-! other: this module turns a finished pixel buffer into file bytes and knows
-! nothing about drawing, and the rasterizer knows nothing about file format.
+! other: this module turns pixel buffers into file bytes and decodes PNG files,
+! without depending on the rasterizer or on drawing code.
 !
 ! The compressor is a real deflate rather than stored blocks. Stored blocks
 ! would be a dozen lines and would work, but a plot is mostly flat background,
@@ -16,13 +16,15 @@
 
 module fplotlib_png
     use, intrinsic :: iso_fortran_env, only: int64
+    use fplotlib_style, only: dp
+    use fplotlib_status
     implicit none
     private
 
     ! zlib_compress is here rather than in the PDF backend because a PDF
     ! FlateDecode stream is the same zlib stream a PNG carries, and one
     ! compressor is enough.
-    public :: png_encode, apng_encode, zlib_compress
+    public :: png_encode, apng_encode, zlib_compress, png_decode
 
     ! LZ77 parameters. WSIZE is fixed by the format; CHAIN bounds how hard the
     ! matcher looks before settling, which is the usual size/speed dial.
@@ -105,6 +107,53 @@ module fplotlib_png
         integer :: acc = 0
         integer :: nbits = 0
     end type bitbuf_t
+
+    ! Keep a malformed header from requesting an unreasonable allocation.
+    ! These are the same order of magnitude as the renderer's PNG limit.
+    integer(int64), parameter :: MAX_IMAGE_PIXELS = 100000000_int64
+    integer(int64), parameter :: MAX_RAW_BYTES = 1000000000_int64
+    integer(int64), parameter :: PNG_MAX_DIMENSION = 2147483647_int64
+
+    integer, parameter :: PNG_SIGNATURE(8) = [137, 80, 78, 71, 13, 10, 26, 10]
+
+    ! Deflate length and distance codes, as in RFC 1951.
+    integer, parameter :: LBASE(0:28) = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, &
+        15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, &
+        195, 227, 258]
+    integer, parameter :: LEXT(0:28) = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, &
+        2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+    integer, parameter :: DBASE(0:29) = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, &
+        33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, &
+        3073, 4097, 6145, 8193, 12289, 16385, 24577]
+    integer, parameter :: DEXT(0:29) = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, &
+        5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+    integer, parameter :: CLORDER(19) = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, &
+        11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+    ! A byte stream read least significant bit first. Deflate packs both
+    ! its Huffman codes and its stored-block headers this way.
+    type :: bits_t
+        integer, allocatable :: inp(:)
+        integer :: ipos = 1
+        integer :: bitbuf = 0
+        integer :: bitcnt = 0
+        logical :: error = .false.
+    end type bits_t
+
+    type :: huff_t
+        integer :: count(0:15) = 0
+        integer :: symbol(0:319) = 0
+        logical :: error = .false.
+    end type huff_t
+
+    type :: png_info_t
+        integer :: w = 0, h = 0
+        integer :: depth = 0, ctype = -1, interlace = 0
+        integer :: channels = 0, out_channels = 0
+        logical :: have_ihdr = .false., have_plte = .false., have_trns = .false.
+        integer, allocatable :: palette(:, :), trns_alpha(:)
+        integer :: trns_gray = 0, trns_rgb(3) = 0
+    end type png_info_t
 
 contains
 
@@ -654,5 +703,857 @@ contains
             call push(out, d(i))
         end do
     end subroutine chunk
+
+    ! ------------------------------------------------------------------
+    ! PNG container
+    ! ------------------------------------------------------------------
+
+    subroutine png_decode(data, image, status)
+        character(len=*), intent(in) :: data
+        real(dp), allocatable, intent(out) :: image(:, :, :)
+        type(status_t), intent(out) :: status
+        integer, allocatable :: b(:), idat(:), raw(:), cur(:), prev(:)
+        real(dp), allocatable :: decoded(:, :, :)
+        real(dp) :: pixel(4)
+        type(png_info_t) :: info
+        integer :: n, nz, p, pass, npass, pw, ph, rowbytes, bpp
+        integer :: x0(7), y0(7), dx(7), dy(7)
+        integer :: raw_pos, x, y, px, py, filter, bits_per_pixel
+        integer(int64) :: npix, total, rowbytes64
+
+        status = status_t()
+        n = len(data)
+        if (n < 8) then
+            call set_status(status, ERROR_IO, "PNG: file is too short")
+            return
+        end if
+        allocate (b(n))
+        do p = 1, n
+            b(p) = iachar(data(p:p))
+        end do
+        if (any(b(1:8) /= PNG_SIGNATURE)) then
+            call set_status(status, ERROR_IO, "PNG: bad signature")
+            return
+        end if
+
+        call parse_png(b, idat, nz, info, status)
+        if (.not. status%ok()) return
+        npix = int(info%w, int64)*int(info%h, int64)
+        if (npix > MAX_IMAGE_PIXELS) then
+            call set_status(status, ERROR_SIZE, "PNG: image has too many pixels")
+            return
+        end if
+        info%out_channels = 3
+        if (info%ctype == 4 .or. info%ctype == 6 .or. info%have_trns) &
+            info%out_channels = 4
+
+        bits_per_pixel = info%channels*info%depth
+        if (info%interlace == 0) then
+            npass = 1
+            x0(1) = 1; y0(1) = 1; dx(1) = 1; dy(1) = 1
+        else
+            npass = 7
+            x0 = [1, 5, 1, 3, 1, 2, 1]
+            y0 = [1, 1, 5, 1, 3, 1, 2]
+            dx = [8, 8, 4, 4, 2, 2, 1]
+            dy = [8, 8, 8, 4, 4, 2, 2]
+        end if
+
+        ! Each pass has its own scanlines. Compute the exact inflated size
+        ! before allocating, using 64-bit arithmetic for hostile headers.
+        total = 0_int64
+        do pass = 1, npass
+            pw = 0
+            ph = 0
+            if (info%w >= x0(pass)) pw = (info%w - x0(pass))/dx(pass) + 1
+            if (info%h >= y0(pass)) ph = (info%h - y0(pass))/dy(pass) + 1
+            if (pw == 0 .or. ph == 0) cycle
+            rowbytes64 = (int(pw, int64)*int(bits_per_pixel, int64) + 7_int64)/8_int64
+            total = total + int(ph, int64)*(rowbytes64 + 1_int64)
+            if (total > MAX_RAW_BYTES .or. total > int(huge(0), int64)) then
+                call set_status(status, ERROR_SIZE, "PNG: inflated image is too large")
+                return
+            end if
+        end do
+        if (total <= 0_int64) then
+            call set_status(status, ERROR_IO, "PNG: image has no scanlines")
+            return
+        end if
+        allocate (raw(int(total)))
+        call inflate(idat(1:nz), raw, status)
+        if (.not. status%ok()) return
+
+        allocate (decoded(info%h, info%w, 4))
+        decoded = 0.0_dp
+        raw_pos = 1
+        bpp = max(1, (bits_per_pixel + 7)/8)
+        do pass = 1, npass
+            pw = 0
+            ph = 0
+            if (info%w >= x0(pass)) pw = (info%w - x0(pass))/dx(pass) + 1
+            if (info%h >= y0(pass)) ph = (info%h - y0(pass))/dy(pass) + 1
+            if (pw == 0 .or. ph == 0) cycle
+            rowbytes64 = (int(pw, int64)*int(bits_per_pixel, int64) + 7_int64)/8_int64
+            rowbytes = int(rowbytes64)
+            allocate (cur(rowbytes), prev(rowbytes))
+            prev = 0
+            do py = 1, ph
+                if (raw_pos + rowbytes > size(raw)) then
+                    call set_status(status, ERROR_IO, "PNG: truncated scanline data")
+                    return
+                end if
+                filter = raw(raw_pos)
+                cur = raw(raw_pos + 1:raw_pos + rowbytes)
+                call unfilter_row(filter, cur, prev, bpp, status)
+                if (.not. status%ok()) return
+                y = y0(pass) + (py - 1)*dy(pass)
+                do px = 1, pw
+                    x = x0(pass) + (px - 1)*dx(pass)
+                    call store_pixel(info, cur, px, pixel, status)
+                    if (.not. status%ok()) return
+                    decoded(y, x, :) = pixel
+                end do
+                prev = cur
+                raw_pos = raw_pos + rowbytes + 1
+            end do
+            deallocate (cur, prev)
+        end do
+        if (raw_pos /= size(raw) + 1) then
+            call set_status(status, ERROR_IO, "PNG: scanline data has the wrong length")
+            return
+        end if
+
+        if (info%out_channels == 4) then
+            call move_alloc(decoded, image)
+        else
+            allocate (image(info%h, info%w, 3))
+            image = decoded(:, :, 1:3)
+            deallocate (decoded)
+        end if
+        status = status_t()
+    end subroutine png_decode
+
+    subroutine parse_png(b, idat, nz, info, status)
+        integer, intent(in) :: b(:)
+        integer, allocatable, intent(out) :: idat(:)
+        integer, intent(out) :: nz
+        type(png_info_t), intent(out) :: info
+        type(status_t), intent(out) :: status
+        integer :: n, p, ln, k, npal
+        integer(int64) :: ln64, w64, h64
+        character(len=4) :: typ
+        logical :: have_iend, idat_seen, idat_ended
+
+        status = status_t()
+        n = size(b)
+        p = 9
+        nz = 0
+        have_iend = .false.
+        idat_seen = .false.
+        idat_ended = .false.
+        allocate (idat(n))
+        do while (p <= n)
+            if (n - p + 1 < 12) then
+                call set_status(status, ERROR_IO, "PNG: truncated chunk header")
+                return
+            end if
+            ln64 = be32_64(b, p)
+            if (ln64 > int(n - p - 11, int64)) then
+                call set_status(status, ERROR_IO, "PNG: truncated chunk")
+                return
+            end if
+            ln = int(ln64)
+            typ = achar(b(p + 4))//achar(b(p + 5))// &
+                  achar(b(p + 6))//achar(b(p + 7))
+            if (idat_seen .and. typ /= "IDAT") idat_ended = .true.
+            if (crc32_u64(b(p + 4:p + 7 + ln), 4 + ln) /= be32_64(b, p + 8 + ln)) then
+                call set_status(status, ERROR_IO, "PNG: chunk checksum mismatch")
+                return
+            end if
+
+            select case (typ)
+            case ("IHDR")
+                if (p /= 9 .or. info%have_ihdr .or. ln /= 13) then
+                    call set_status(status, ERROR_IO, "PNG: invalid IHDR chunk")
+                    return
+                end if
+                w64 = be32_64(b, p + 8)
+                h64 = be32_64(b, p + 12)
+                if (w64 < 1_int64 .or. h64 < 1_int64 .or. &
+                    w64 > PNG_MAX_DIMENSION .or. h64 > PNG_MAX_DIMENSION) then
+                    call set_status(status, ERROR_SIZE, "PNG: invalid image dimensions")
+                    return
+                end if
+                info%w = int(w64)
+                info%h = int(h64)
+                info%depth = b(p + 16)
+                info%ctype = b(p + 17)
+                info%interlace = b(p + 20)
+                if (b(p + 18) /= 0 .or. b(p + 19) /= 0 .or. &
+                    (info%interlace /= 0 .and. info%interlace /= 1)) then
+                    call set_status(status, ERROR_IO, "PNG: unsupported compression, filter or interlace")
+                    return
+                end if
+                call check_ihdr(info, status)
+                if (.not. status%ok()) return
+                info%have_ihdr = .true.
+            case ("PLTE")
+                if (.not. info%have_ihdr .or. info%have_plte .or. idat_seen .or. &
+                    ln == 0 .or. ln > 768 .or. mod(ln, 3) /= 0) then
+                    call set_status(status, ERROR_IO, "PNG: invalid PLTE chunk")
+                    return
+                end if
+                if (info%ctype == 0 .or. info%ctype == 4) then
+                    call set_status(status, ERROR_IO, "PNG: PLTE is not allowed for this colour type")
+                    return
+                end if
+                npal = ln/3
+                if (info%ctype == 3 .and. npal > 2**info%depth) then
+                    call set_status(status, ERROR_IO, "PNG: palette has too many entries for its bit depth")
+                    return
+                end if
+                allocate (info%palette(3, npal))
+                do k = 1, npal
+                    info%palette(:, k) = b(p + 8 + 3*(k - 1):p + 10 + 3*(k - 1))
+                end do
+                info%have_plte = .true.
+            case ("tRNS")
+                if (.not. info%have_ihdr .or. info%have_trns .or. idat_seen) then
+                    call set_status(status, ERROR_IO, "PNG: invalid tRNS chunk")
+                    return
+                end if
+                select case (info%ctype)
+                case (0)
+                    if (ln /= 2) then
+                        call set_status(status, ERROR_IO, "PNG: invalid grayscale tRNS chunk")
+                        return
+                    end if
+                    info%trns_gray = be16(b, p + 8)
+                case (2)
+                    if (ln /= 6) then
+                        call set_status(status, ERROR_IO, "PNG: invalid RGB tRNS chunk")
+                        return
+                    end if
+                    info%trns_rgb = [be16(b, p + 8), be16(b, p + 10), be16(b, p + 12)]
+                case (3)
+                    if (.not. info%have_plte) then
+                        call set_status(status, ERROR_IO, "PNG: palette tRNS before PLTE")
+                        return
+                    end if
+                    if (ln < 1 .or. ln > size(info%palette, 2)) then
+                        call set_status(status, ERROR_IO, "PNG: invalid palette tRNS chunk")
+                        return
+                    end if
+                    allocate (info%trns_alpha(ln))
+                    info%trns_alpha = b(p + 8:p + 7 + ln)
+                case default
+                    call set_status(status, ERROR_IO, "PNG: tRNS is not allowed for this colour type")
+                    return
+                end select
+                info%have_trns = .true.
+            case ("IDAT")
+                if (.not. info%have_ihdr) then
+                    call set_status(status, ERROR_IO, "PNG: IDAT before IHDR")
+                    return
+                end if
+                if (idat_ended) then
+                    call set_status(status, ERROR_IO, "PNG: IDAT chunks must be consecutive")
+                    return
+                end if
+                idat_seen = .true.
+                if (info%ctype == 3 .and. .not. info%have_plte) then
+                    call set_status(status, ERROR_IO, "PNG: palette image has no PLTE")
+                    return
+                end if
+                if (ln > 0) idat(nz + 1:nz + ln) = b(p + 8:p + 7 + ln)
+                nz = nz + ln
+            case ("IEND")
+                if (ln /= 0) then
+                    call set_status(status, ERROR_IO, "PNG: invalid IEND chunk")
+                    return
+                end if
+                have_iend = .true.
+                p = p + 12 + ln
+                if (p <= n) then
+                    call set_status(status, ERROR_IO, "PNG: data after IEND chunk")
+                    return
+                end if
+                exit
+            case default
+                ! Ancillary chunks can be skipped. An unknown critical chunk
+                ! means this decoder cannot safely interpret the image.
+                if (iand(b(p + 4), 32) == 0) then
+                    call set_status(status, ERROR_IO, "PNG: unknown critical chunk "//typ)
+                    return
+                end if
+            end select
+            p = p + 12 + ln
+        end do
+        if (.not. have_iend) then
+            call set_status(status, ERROR_IO, "PNG: missing IEND chunk")
+            return
+        end if
+        if (nz <= 0) then
+            call set_status(status, ERROR_IO, "PNG: no image data")
+            return
+        end if
+        if (info%ctype == 3 .and. .not. info%have_plte) then
+            call set_status(status, ERROR_IO, "PNG: palette image has no PLTE")
+            return
+        end if
+    end subroutine parse_png
+
+    subroutine check_ihdr(info, status)
+        type(png_info_t), intent(inout) :: info
+        type(status_t), intent(out) :: status
+
+        status = status_t()
+        select case (info%ctype)
+        case (0)
+            info%channels = 1
+            select case (info%depth)
+            case (1, 2, 4, 8, 16)
+            case default
+                call set_status(status, ERROR_IO, "PNG: invalid grayscale bit depth")
+                return
+            end select
+        case (2)
+            info%channels = 3
+            if (info%depth /= 8 .and. info%depth /= 16) then
+                call set_status(status, ERROR_IO, "PNG: invalid RGB bit depth")
+                return
+            end if
+        case (3)
+            info%channels = 1
+            select case (info%depth)
+            case (1, 2, 4, 8)
+            case default
+                call set_status(status, ERROR_IO, "PNG: invalid palette bit depth")
+                return
+            end select
+        case (4)
+            info%channels = 2
+            if (info%depth /= 8 .and. info%depth /= 16) then
+                call set_status(status, ERROR_IO, "PNG: invalid grayscale-alpha bit depth")
+                return
+            end if
+        case (6)
+            info%channels = 4
+            if (info%depth /= 8 .and. info%depth /= 16) then
+                call set_status(status, ERROR_IO, "PNG: invalid RGBA bit depth")
+                return
+            end if
+        case default
+            call set_status(status, ERROR_IO, "PNG: unsupported colour type")
+            return
+        end select
+    end subroutine check_ihdr
+
+    ! ------------------------------------------------------------------
+    ! Inflate (zlib wrapper, stored/fixed/dynamic deflate blocks)
+    ! ------------------------------------------------------------------
+
+    subroutine inflate(z, out, status)
+        integer, intent(in) :: z(:)
+        integer, intent(inout) :: out(:)
+        type(status_t), intent(out) :: status
+        type(bits_t) :: s
+        type(huff_t) :: lc, dc
+        integer :: opos, last, btype, n, nlen, ndist, ncode
+        integer :: sym, rep, prev, i
+        integer :: lens(0:319), dl(0:31)
+        integer(int64) :: expected_adler, actual_adler
+
+        status = status_t()
+        if (size(z) < 6) then
+            call inflate_error("truncated zlib stream")
+            return
+        end if
+        if (iand(z(1), 15) /= 8 .or. iand(z(2), 32) /= 0 .or. ishft(z(1), -4) > 7) then
+            call inflate_error("unsupported zlib header")
+            return
+        end if
+        if (mod(int(z(1), int64)*256_int64 + int(z(2), int64), 31_int64) /= 0_int64) then
+            call inflate_error("bad zlib header check")
+            return
+        end if
+        allocate (s%inp(size(z) - 6))
+        if (size(s%inp) > 0) s%inp = z(3:size(z) - 4)
+
+        opos = 0
+        do
+            last = getbits(s, 1)
+            btype = getbits(s, 2)
+            if (s%error) then
+                call inflate_error("truncated deflate block header")
+                return
+            end if
+            select case (btype)
+            case (0)
+                ! Discard the remaining bits in the current byte. ipos
+                ! already points at the next unread byte.
+                s%bitbuf = 0
+                s%bitcnt = 0
+                if (s%ipos + 3 > size(s%inp)) then
+                    call inflate_error("truncated stored block")
+                    return
+                end if
+                n = s%inp(s%ipos) + 256*s%inp(s%ipos + 1)
+                nlen = s%inp(s%ipos + 2) + 256*s%inp(s%ipos + 3)
+                if (iand(n, 65535) /= iand(not(nlen), 65535)) then
+                    call inflate_error("stored block length check failed")
+                    return
+                end if
+                s%ipos = s%ipos + 4
+                if (n > size(out) - opos .or. s%ipos + n - 1 > size(s%inp)) then
+                    call inflate_error("stored block exceeds its output or input")
+                    return
+                end if
+                if (n > 0) out(opos + 1:opos + n) = s%inp(s%ipos:s%ipos + n - 1)
+                opos = opos + n
+                s%ipos = s%ipos + n
+            case (1)
+                lens(0:143) = 8
+                lens(144:255) = 9
+                lens(256:279) = 7
+                lens(280:287) = 8
+                call build(lc, lens, 288)
+                lens(0:29) = 5
+                call build(dc, lens, 30)
+                if (lc%error .or. dc%error) then
+                    call inflate_error("invalid fixed Huffman tree")
+                    return
+                end if
+                call codes(s, lc, dc, out, opos)
+            case (2)
+                nlen = getbits(s, 5) + 257
+                ndist = getbits(s, 5) + 1
+                ncode = getbits(s, 4) + 4
+                if (s%error) then
+                    call inflate_error("truncated dynamic block header")
+                    return
+                end if
+                if (nlen > 286 .or. ndist > 32) then
+                    call inflate_error("invalid dynamic block counts")
+                    return
+                end if
+                lens = 0
+                do i = 1, ncode
+                    lens(CLORDER(i)) = getbits(s, 3)
+                    if (s%error) then
+                        call inflate_error("truncated code-length alphabet")
+                        return
+                    end if
+                end do
+                call build(lc, lens, 19)
+                if (lc%error) then
+                    call inflate_error("invalid code-length Huffman tree")
+                    return
+                end if
+                i = 0
+                do while (i < nlen + ndist)
+                    sym = decode(s, lc)
+                    if (s%error) then
+                        call inflate_error("invalid code-length symbol")
+                        return
+                    end if
+                    if (sym < 16) then
+                        lens(i) = sym
+                        i = i + 1
+                    else
+                        prev = 0
+                        if (sym == 16) then
+                            if (i == 0) then
+                                call inflate_error("code-length repeat has no predecessor")
+                                return
+                            end if
+                            prev = lens(i - 1)
+                            rep = 3 + getbits(s, 2)
+                        else if (sym == 17) then
+                            rep = 3 + getbits(s, 3)
+                        else if (sym == 18) then
+                            rep = 11 + getbits(s, 7)
+                        else
+                            call inflate_error("invalid code-length symbol")
+                            return
+                        end if
+                        if (s%error) then
+                            call inflate_error("truncated code-length repeat")
+                            return
+                        end if
+                        if (i + rep > nlen + ndist) then
+                            call inflate_error("code-length repeat exceeds the alphabet")
+                            return
+                        end if
+                        lens(i:i + rep - 1) = prev
+                        i = i + rep
+                    end if
+                end do
+                dl = 0
+                dl(0:ndist - 1) = lens(nlen:nlen + ndist - 1)
+                call build(lc, lens, nlen)
+                call build(dc, dl, ndist)
+                if (lc%error .or. dc%error) then
+                    call inflate_error("invalid dynamic Huffman tree")
+                    return
+                end if
+                call codes(s, lc, dc, out, opos)
+            case default
+                call inflate_error("reserved deflate block type")
+                return
+            end select
+            if (s%error) then
+                call inflate_error("invalid or truncated Huffman data")
+                return
+            end if
+            if (last == 1) exit
+        end do
+        if (s%ipos /= size(s%inp) + 1) then
+            call inflate_error("unused bytes after final deflate block")
+            return
+        end if
+        if (opos /= size(out)) then
+            call inflate_error("inflated data has the wrong length")
+            return
+        end if
+        expected_adler = be32_64(z, size(z) - 3)
+        actual_adler = adler32_u64(out, size(out))
+        if (expected_adler /= actual_adler) then
+            call inflate_error("zlib checksum mismatch")
+            return
+        end if
+        status = status_t()
+    contains
+        subroutine inflate_error(message)
+            character(len=*), intent(in) :: message
+            call set_status(status, ERROR_IO, "PNG inflate: "//message)
+        end subroutine inflate_error
+    end subroutine inflate
+
+    function getbits(s, n) result(v)
+        type(bits_t), intent(inout) :: s
+        integer, intent(in) :: n
+        integer :: v, mask
+
+        v = s%bitbuf
+        if (s%error) return
+        if (n < 0 .or. n > 16) then
+            s%error = .true.
+            return
+        end if
+        do while (s%bitcnt < n)
+            if (s%ipos > size(s%inp)) then
+                s%error = .true.
+                return
+            end if
+            v = ior(v, ishft(s%inp(s%ipos), s%bitcnt))
+            s%ipos = s%ipos + 1
+            s%bitcnt = s%bitcnt + 8
+        end do
+        s%bitbuf = ishft(v, -n)
+        s%bitcnt = s%bitcnt - n
+        if (n == 0) then
+            mask = 0
+        else
+            mask = ishft(1, n) - 1
+        end if
+        v = iand(v, mask)
+    end function getbits
+
+    subroutine build(h, lens, n)
+        type(huff_t), intent(out) :: h
+        integer, intent(in) :: lens(0:), n
+        integer :: offs(16), s, l, left
+
+        h%count = 0
+        h%symbol = 0
+        h%error = .false.
+        if (n < 1 .or. n > size(lens)) then
+            h%error = .true.
+            return
+        end if
+        do s = 0, n - 1
+            if (lens(s) < 0 .or. lens(s) > 15) then
+                h%error = .true.
+                return
+            end if
+            h%count(lens(s)) = h%count(lens(s)) + 1
+        end do
+        ! A canonical code may not use more code space than exists at any
+        ! length. Incomplete trees are allowed, as they are by deflate.
+        left = 1
+        do l = 1, 15
+            left = 2*left - h%count(l)
+            if (left < 0) then
+                h%error = .true.
+                return
+            end if
+        end do
+        offs(1) = 0
+        do l = 1, 15
+            offs(l + 1) = offs(l) + h%count(l)
+        end do
+        if (offs(16) > size(h%symbol)) then
+            h%error = .true.
+            return
+        end if
+        do s = 0, n - 1
+            if (lens(s) /= 0) then
+                h%symbol(offs(lens(s))) = s
+                offs(lens(s)) = offs(lens(s)) + 1
+            end if
+        end do
+    end subroutine build
+
+    function decode(s, h) result(sym)
+        type(bits_t), intent(inout) :: s
+        type(huff_t), intent(in) :: h
+        integer :: sym, code, first, idx, l, cnt, pos
+
+        sym = 0
+        if (s%error) return
+        if (h%error) then
+            s%error = .true.
+            return
+        end if
+        code = 0
+        first = 0
+        idx = 0
+        do l = 1, 15
+            code = ior(code, getbits(s, 1))
+            if (s%error) return
+            cnt = h%count(l)
+            if (code - cnt < first) then
+                pos = idx + code - first
+                if (pos < 0 .or. pos >= size(h%symbol)) then
+                    s%error = .true.
+                    return
+                end if
+                sym = h%symbol(pos)
+                return
+            end if
+            idx = idx + cnt
+            first = (first + cnt)*2
+            code = code*2
+        end do
+        s%error = .true.
+    end function decode
+
+    subroutine codes(s, lc, dc, out, opos)
+        type(bits_t), intent(inout) :: s
+        type(huff_t), intent(in) :: lc, dc
+        integer, intent(inout) :: out(:), opos
+        integer :: sym, dsym, ln, dist, k
+
+        do
+            sym = decode(s, lc)
+            if (s%error) return
+            if (sym < 256) then
+                if (opos >= size(out)) then
+                    s%error = .true.
+                    return
+                end if
+                opos = opos + 1
+                out(opos) = sym
+            else if (sym == 256) then
+                return
+            else
+                if (sym < 257 .or. sym > 285) then
+                    s%error = .true.
+                    return
+                end if
+                sym = sym - 257
+                ln = LBASE(sym) + getbits(s, LEXT(sym))
+                dsym = decode(s, dc)
+                if (s%error) return
+                if (dsym < 0 .or. dsym > 29) then
+                    s%error = .true.
+                    return
+                end if
+                dist = DBASE(dsym) + getbits(s, DEXT(dsym))
+                if (s%error) return
+                if (ln < 3 .or. dist < 1 .or. dist > opos .or. opos + ln > size(out)) then
+                    s%error = .true.
+                    return
+                end if
+                do k = 1, ln
+                    opos = opos + 1
+                    out(opos) = out(opos - dist)
+                end do
+            end if
+        end do
+    end subroutine codes
+
+    ! ------------------------------------------------------------------
+    ! PNG filters and pixel conversion
+    ! ------------------------------------------------------------------
+
+    subroutine unfilter_row(filter, cur, prev, bpp, status)
+        integer, intent(in) :: filter, bpp
+        integer, intent(inout) :: cur(:), prev(:)
+        type(status_t), intent(out) :: status
+        integer :: i, a, b, c, v, pa, pb, pc
+
+        status = status_t()
+        if (filter < 0 .or. filter > 4) then
+            call set_status(status, ERROR_IO, "PNG: invalid row filter")
+            return
+        end if
+        do i = 1, size(cur)
+            a = 0
+            b = 0
+            c = 0
+            if (i > bpp) a = cur(i - bpp)
+            b = prev(i)
+            if (i > bpp) c = prev(i - bpp)
+            v = cur(i)
+            select case (filter)
+            case (1)
+                v = v + a
+            case (2)
+                v = v + b
+            case (3)
+                v = v + (a + b)/2
+            case (4)
+                pa = abs(b - c)
+                pb = abs(a - c)
+                pc = abs(a + b - 2*c)
+                if (pa <= pb .and. pa <= pc) then
+                    v = v + a
+                else if (pb <= pc) then
+                    v = v + b
+                else
+                    v = v + c
+                end if
+            end select
+            cur(i) = iand(v, 255)
+        end do
+    end subroutine unfilter_row
+
+    subroutine store_pixel(info, row, px, pixel, status)
+        type(png_info_t), intent(in) :: info
+        integer, intent(in) :: row(:), px
+        real(dp), intent(out) :: pixel(4)
+        type(status_t), intent(out) :: status
+        integer :: samples(4), k, idx, max_sample
+        real(dp) :: scale, gray, alpha
+
+        status = status_t()
+        pixel = 0.0_dp
+        samples = 0
+        max_sample = 2**info%depth - 1
+        scale = 1.0_dp/real(max_sample, dp)
+        do k = 1, info%channels
+            samples(k) = sample_value(row, (px - 1)*info%channels + k, info%depth)
+        end do
+
+        select case (info%ctype)
+        case (0)
+            gray = real(samples(1), dp)*scale
+            pixel(1:3) = gray
+            pixel(4) = 1.0_dp
+            if (info%have_trns) then
+                if (samples(1) == info%trns_gray) pixel(4) = 0.0_dp
+            end if
+        case (2)
+            pixel(1:3) = real(samples(1:3), dp)*scale
+            pixel(4) = 1.0_dp
+            if (info%have_trns) then
+                if (all(samples(1:3) == info%trns_rgb)) pixel(4) = 0.0_dp
+            end if
+        case (3)
+            idx = samples(1) + 1
+            if (idx < 1 .or. idx > size(info%palette, 2)) then
+                call set_status(status, ERROR_IO, "PNG: palette index is out of range")
+                return
+            end if
+            pixel(1:3) = real(info%palette(:, idx), dp)/255.0_dp
+            pixel(4) = 1.0_dp
+            if (info%have_trns) then
+                if (idx <= size(info%trns_alpha)) then
+                    pixel(4) = real(info%trns_alpha(idx), dp)/255.0_dp
+                end if
+            end if
+        case (4)
+            gray = real(samples(1), dp)*scale
+            alpha = real(samples(2), dp)*scale
+            pixel(1:3) = gray
+            pixel(4) = alpha
+        case (6)
+            pixel = real(samples, dp)*scale
+        end select
+    end subroutine store_pixel
+
+    ! Samples at depths below eight are packed most-significant-bit first.
+    integer function sample_value(row, idx, depth) result(v)
+        integer, intent(in) :: row(:), idx, depth
+        integer :: byte, offset, shift
+
+        if (depth == 8) then
+            v = row(idx)
+        else if (depth == 16) then
+            v = 256*row(2*idx - 1) + row(2*idx)
+        else
+            byte = ((idx - 1)*depth)/8 + 1
+            offset = mod((idx - 1)*depth, 8)
+            shift = 8 - depth - offset
+            v = iand(ishft(row(byte), -shift), 2**depth - 1)
+        end if
+    end function sample_value
+
+    ! ------------------------------------------------------------------
+    ! Integer helpers. PNG's multibyte fields are big endian; CRC and
+    ! Adler are kept unsigned in 64 bits so their high bit is unambiguous.
+    ! ------------------------------------------------------------------
+
+    integer(int64) function be32_64(b, i) result(v)
+        integer, intent(in) :: b(:), i
+        v = int(b(i), int64)*16777216_int64 + int(b(i + 1), int64)*65536_int64 + &
+            int(b(i + 2), int64)*256_int64 + int(b(i + 3), int64)
+    end function be32_64
+
+    integer function be16(b, i) result(v)
+        integer, intent(in) :: b(:), i
+        v = 256*b(i) + b(i + 1)
+    end function be16
+
+    integer(int64) function crc32_u64(buf, n) result(c)
+        integer, intent(in) :: buf(:), n
+        integer :: i, j
+
+        c = 4294967295_int64
+        do i = 1, n
+            c = ieor(c, int(buf(i), int64))
+            do j = 1, 8
+                if (iand(c, 1_int64) /= 0_int64) then
+                    c = ieor(ishft(c, -1), 3988292384_int64)
+                else
+                    c = ishft(c, -1)
+                end if
+            end do
+        end do
+        c = ieor(c, 4294967295_int64)
+    end function crc32_u64
+
+    integer(int64) function adler32_u64(buf, n) result(a)
+        integer, intent(in) :: buf(:), n
+        integer(int64) :: s1, s2
+        integer :: i, iend
+
+        s1 = 1_int64
+        s2 = 0_int64
+        i = 1
+        do while (i <= n)
+            iend = min(n, i + 2047)
+            do while (i <= iend)
+                s1 = s1 + int(buf(i), int64)
+                s2 = s2 + s1
+                i = i + 1
+            end do
+            s1 = mod(s1, 65521_int64)
+            s2 = mod(s2, 65521_int64)
+        end do
+        a = s2*65536_int64 + s1
+    end function adler32_u64
 
 end module fplotlib_png
