@@ -239,8 +239,9 @@ contains
         if (present(palette)) call push_chunk(out, "PLTE", palette)
         if (present(trns)) call push_chunk(out, "tRNS", trns)
         if (present(zstream)) then
-            z = zstream
+            allocate(z(size(zstream)), source = zstream)
         else
+            allocate(z(size(raw) + 11))
             z = stored_zlib(raw)
         end if
         if (present(split_idat)) then
