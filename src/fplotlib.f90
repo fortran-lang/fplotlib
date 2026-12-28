@@ -13,7 +13,7 @@ module fplotlib
     use fplotlib_backend_pdf
     use fplotlib_backend_eps
     use fplotlib_gif, only: gif_encode
-    use fplotlib_png, only: apng_encode
+    use fplotlib_png, only: apng_encode, png_decode
     use fplotlib_proj3d
     use fplotlib_backend_png
     use fplotlib_mathtext
@@ -91,7 +91,7 @@ module fplotlib
     public :: close, gcf
     public :: axes, axes_t, figure_t, subplots, sca
     public :: style_use, rc
-    public :: load_font, reset_fonts
+    public :: load_image, load_font, reset_fonts
     public :: typeset, typeset_file, frame_t, md_figure_t, capture_figure, named_figure
     public :: report_t, document_asset_t, new_report, markdown, include_figure, &
               include_table, save, render_report
@@ -615,6 +615,29 @@ contains
         if (present(color_cycle)) call set_cycle(color_cycle)
         if (present(parse_math)) rc_parse_math = parse_math
     end subroutine rc
+
+    ! Load a PNG image into an allocatable (row, column, channel) array in 0..1.
+    ! Grayscale is expanded to RGB and alpha-bearing images to RGBA, ready for imshow.
+    subroutine load_image(filename, image, status)
+        character(len=*), intent(in) :: filename
+        real(dp), allocatable, intent(out) :: image(:, :, :)
+        type(status_t), intent(out), optional :: status
+        character(len=:), allocatable :: raw
+        type(status_t) :: local
+
+        if (present(status)) status = status_t()
+        call read_bytes(filename, raw, local)
+        if (.not. local%ok()) then
+            call fail_run("load_image", local%code, trim(local%message), status)
+            return
+        end if
+        call png_decode(raw, image, local)
+        if (.not. local%ok()) then
+            call fail_run("load_image", local%code, trim(local%message), status)
+            return
+        end if
+        if (present(status)) status = local
+    end subroutine load_image
 
     ! Load an external TrueType (.ttf) or OpenType (.otf) font file at run time.
     ! face defaults to "regular" and accepts "regular" ("normal"), "bold",

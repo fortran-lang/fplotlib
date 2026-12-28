@@ -78,6 +78,8 @@ call suptitle("figure title")
   figure captions
 - `imshow` of an (row, column, channel) array paints the colours given,
   three channels for RGB or four for RGBA
+- `load_image(file, image, status=)` reads a PNG into an allocatable
+  `(row, column, channel)` real array in `0..1`, ready for `imshow`
 - `imshow` with `cmap`, `extent`, `origin`, `vmin`/`vmax` and square-pixel
   `aspect`, plus `colorbar(label=, orientation=, fraction=, pad=, shrink=,
   aspect=)`, upright or lying on its side
@@ -259,6 +261,26 @@ call suptitle("figure title")
 - Colors as CSS4/X11 names, `tab:` names, `#rgb`, `#rrggbb`, `#rrggbbaa`,
   single letters, `C0`-`C9`, or a greyscale fraction such as `"0.5"`
 - SVG defaults aligned with matplotlib (6.4×4.8 in, tab10 colors, subplot margins)
+
+## Loading images
+
+`load_image` is the PNG counterpart of matplotlib's `imread`. It supports all
+PNG colour types and bit depths, transparency, multiple `IDAT` chunks and
+Adam7 interlacing, without an external imaging library. Grayscale is expanded
+to RGB; images with transparency are returned as RGBA. Samples are normalized
+to `0..1`, so the result can be passed directly to `imshow`:
+
+```fortran
+real(dp), allocatable :: image(:, :, :)
+type(status_t) :: status
+
+call load_image("photo.png", image, status)
+if (status%ok()) call imshow(image)
+```
+
+Omit `status` to stop with exit code 2 on an I/O or decode failure. PNG is
+currently the supported input format; other image formats are not silently
+substituted or delegated to an external library.
 
 ## Documents
 

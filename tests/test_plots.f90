@@ -167,6 +167,7 @@ program test_plots
     use test_markdown, only: markdown_check
     use test_cmap, only: cmap_check
     use test_legend, only: legend_check
+    use test_load_image, only: load_image_check
     implicit none
     integer :: fig1, nmath, ndelim, nface, nedge, nmissing, ncontract, npara
     integer :: nglyph
@@ -1853,6 +1854,7 @@ program test_plots
     call plot_kwargs_case()
     call extended_kwargs_case()
     call oop_figure_check()
+    call load_image_check()
 
     print *, "All test plots written."
 
